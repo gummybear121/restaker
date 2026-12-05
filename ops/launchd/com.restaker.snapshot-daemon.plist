@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS user agent that keeps the Restaker snapshot daemon running until the AWS
+  deployment exists (Phase 1 task D). Not installed automatically. To install:
+
+    1. Replace REPO_DIR and HOME_DIR below with absolute paths.
+    2. cp ops/launchd/com.restaker.snapshot-daemon.plist ~/Library/LaunchAgents/
+    3. launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.restaker.snapshot-daemon.plist
+
+  Logs: HOME_DIR/.restaker/daemon.log. Archive: HOME_DIR/.restaker/archive.
+  The Mac must be awake around 00:00 UTC; a missed day can still be captured until 23:59 UTC
+  because snapshot values are fixed for the whole day.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.restaker.snapshot-daemon</string>
+  <key>WorkingDirectory</key>
+  <string>REPO_DIR/apps/agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>REPO_DIR/apps/agent/node_modules/.bin/tsx</string>
+    <string>src/cli.ts</string>
+    <string>daemon</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>RESTAKER_ARCHIVE_DIR</key>
+    <string>HOME_DIR/.restaker/archive</string>
+    <key>PATH</key>
+    <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>HOME_DIR/.restaker/daemon.log</string>
+  <key>StandardErrorPath</key>
+  <string>HOME_DIR/.restaker/daemon.log</string>
+</dict>
+</plist>
