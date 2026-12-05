@@ -1,0 +1,52 @@
+import { and, count, desc, eq, sum } from "drizzle-orm";
+import { accountScans } from "./schema.ts";
+import type { Db } from "./store.ts";
+
+export type AccountScanRow = typeof accountScans.$inferInsert;
+
+const CHUNK = 1_000;
+
+/** Stores one crawl's classified accounts. Re-storing the same (scan, account) is a no-op. */
+export async function storeAccountScan(db: Db, rows: readonly AccountScanRow[]): Promise<number> {
+  let inserted = 0;
+  for (let i = 0; i < rows.length; i += CHUNK) {
+    const r = await db
+      .insert(accountScans)
+      .values(rows.slice(i, i + CHUNK))
+      .onConflictDoNothing()
+      .returning({ accountId: accountScans.accountId });
+    inserted += r.length;
+  }
+  return inserted;
+}
+
+/** The newest scan ID, or undefined when no crawl has been stored. */
+export async function latestScanId(db: Db): Promise<bigint | undefined> {
+  const [row] = await db
+    .select({ scanId: accountScans.scanId })
+    .from(accountScans)
+    .orderBy(desc(accountScans.scanId))
+    .limit(1);
+  return row?.scanId;
+}
+
+export interface RemovedNodeStake {
+  nodeId: number;
+  accounts: number;
+  /** Σ balance, tinybar. */
+  balance: bigint;
+}
+
+/** Stake still on removed node IDs in one scan, by node, largest first (the node-health page row). */
+export async function removedNodeStake(db: Db, scanId: bigint): Promise<RemovedNodeStake[]> {
+  const total = sum(accountScans.balance);
+  const rows = await db
+    .select({ nodeId: accountScans.stakedNodeId, accounts: count(), balance: total })
+    .from(accountScans)
+    .where(and(eq(accountScans.scanId, scanId), eq(accountScans.segment, "removed")))
+    .groupBy(accountScans.stakedNodeId)
+    .orderBy(desc(total), accountScans.stakedNodeId);
+  return rows
+    .filter((r): r is typeof r & { nodeId: number } => r.nodeId !== null)
+    .map((r) => ({ nodeId: r.nodeId, accounts: r.accounts, balance: BigInt(r.balance ?? "0") }));
+}

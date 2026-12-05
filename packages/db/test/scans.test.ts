@@ -1,0 +1,83 @@
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { migrateDatabase } from "../src/migrate.ts";
+import { latestScanId, removedNodeStake, storeAccountScan, type AccountScanRow } from "../src/scans.ts";
+import { accountScans } from "../src/schema.ts";
+import { createDb } from "../src/store.ts";
+
+const ownerUrl = process.env["TEST_MIGRATION_DATABASE_URL"];
+const appUrl = process.env["TEST_DATABASE_URL"];
+// Scan IDs far in the future so they sort after any real scan and never collide with one
+const SCAN_A = 9_000_000_000_001n;
+const SCAN_B = 9_000_000_000_002n;
+
+const row = (
+  scanId: bigint,
+  accountId: string,
+  balance: bigint,
+  node: number | null,
+  segment: AccountScanRow["segment"],
+) =>
+  ({
+    scanId,
+    accountId,
+    balance,
+    stakedNodeId: node,
+    declineReward: false,
+    stakePeriodStart: null,
+    segment,
+  }) satisfies AccountScanRow;
+
+describe.skipIf(!ownerUrl || !appUrl)("account scans (live database)", () => {
+  let conn: ReturnType<typeof createDb>;
+  const clean = async () => {
+    for (const id of [SCAN_A, SCAN_B]) await conn.db.delete(accountScans).where(eq(accountScans.scanId, id));
+  };
+  beforeAll(async () => {
+    await migrateDatabase(ownerUrl ?? "");
+    conn = createDb(appUrl ?? "");
+    await clean();
+  });
+  afterAll(async () => {
+    await clean();
+    await conn.close();
+  });
+
+  it("stores a scan idempotently and sums removed-node stake exactly, largest first", async () => {
+    const big = 9_007_199_254_740_993n; // 2^53 + 1
+    const rows = [
+      row(SCAN_A, "0.0.1001", 107_488_200_000_000n, 27, "removed"),
+      row(SCAN_A, "0.0.1002", 1_000_000_000_000n, 27, "removed"),
+      row(SCAN_A, "0.0.1003", big, 3, "removed"),
+      row(SCAN_A, "0.0.1004", 5_000_000_000_000n, 20, "over-cap"),
+      row(SCAN_A, "0.0.1005", 2_000_000_000_000n, null, "not-node-staked"),
+    ];
+    expect(await storeAccountScan(conn.db, rows)).toBe(5);
+    expect(await storeAccountScan(conn.db, rows)).toBe(0); // already stored
+
+    // 2^53 + 1 tinybar ≈ 90M HBAR on node 3 outweighs node 27's two accounts
+    expect(await removedNodeStake(conn.db, SCAN_A)).toEqual([
+      { nodeId: 3, accounts: 1, balance: big },
+      { nodeId: 27, accounts: 2, balance: 108_488_200_000_000n },
+    ]);
+  });
+
+  it("finds the newest scan and keeps scans apart", async () => {
+    await storeAccountScan(conn.db, [row(SCAN_B, "0.0.1001", 1_000_000_000_000n, 27, "removed")]);
+    expect(await latestScanId(conn.db)).toBe(SCAN_B);
+    expect(await removedNodeStake(conn.db, SCAN_B)).toEqual([
+      { nodeId: 27, accounts: 1, balance: 1_000_000_000_000n },
+    ]);
+  });
+
+  it("stores more rows than one insert chunk", async () => {
+    await conn.db.delete(accountScans).where(eq(accountScans.scanId, SCAN_B));
+    const many = Array.from({ length: 2_345 }, (_, i) =>
+      row(SCAN_B, `0.0.${200_000 + i}`, 1_000_000_000_000n, 13, "removed"),
+    );
+    expect(await storeAccountScan(conn.db, many)).toBe(2_345);
+    expect(await removedNodeStake(conn.db, SCAN_B)).toEqual([
+      { nodeId: 13, accounts: 2_345, balance: 2_345_000_000_000_000n },
+    ]);
+  });
+});
