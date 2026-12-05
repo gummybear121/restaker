@@ -8,3 +8,4 @@ up while building. A record is changed only by a later record that supersedes it
 | [0001](0001-holder-signs-every-move.md)   | The holder signs every move; direct wallet signature default | Accepted, gated by V1/V3/V5          |
 | [0002](0002-success-fee-via-allowance.md) | 15% of extra reward for 12 months via a capped allowance     | Accepted, gated by V4/V7 and counsel |
 | [0003](0003-wf-v1-allocation.md)          | wf-v1: water-filling with buffer, hysteresis and move limits | Accepted, forfeit gated by V8        |
+| [0004](0004-data-sources-and-archive.md)  | Paid mirror primary, public fallback, own daily archive      | Accepted, Hgraph gated by V13        |
