@@ -37,5 +37,18 @@ Starting parameters: β = 10%, δ = 2% of R, H = 30 days, G_min = 5 × the forfe
 
 ## In this repo
 
-`move-economics.ts` (`WF_V1_PARAMS`, `moveVerdict`), `node-rate.ts` (`nodeRoom`), `projection.ts`
-(`projectAfterMoves`). The full allocator with the history-based filters is Phase 2.
+`allocator.ts` (`allocateWfV1`, `WF_V1_LIMITS`, `exclusionsFromHistory`, `moveRoomProblem`, `signingOpen`),
+built on `move-economics.ts` (`WF_V1_PARAMS`, `moveVerdict`), `node-rate.ts` (`nodeRoom`) and `projection.ts`
+(`projectAfterMoves`). Limits live in `WF_V1_LIMITS`, apart from the published `WF_V1_PARAMS`.
+
+Implementation choices the plan left open:
+
+- The hysteresis and minimum-gain rules are evaluated against the source node's **projected** rate, after
+  earlier proposals in the same run took stake off it (crowding, step 6). The forfeit uses that rate too,
+  which slightly overstates it (conservative).
+- Accounts are never split. A stake that exceeds every node's `max_stake × (1 − β)` is `too-large`; one
+  that fits a node in principle but finds no room today is `no-capacity`.
+- Ties are broken by account ID, then client ID, so the output does not depend on input order.
+- With less than 14 periods of archive, `exclusionsFromHistory` excludes every node (fail closed). The
+  NODEUPDATE/NODEDELETE and "leaving" filters come from the node-event watcher (Phase 2 task I).
+- Not yet wired: the back-test harness (task B2) and publishing the limits in an `algo` message.
