@@ -1,0 +1,1 @@
+{"rewards":[{"account_id":"0.0.10088476","amount":8364775690,"timestamp":"1796429632.604691903"},{"account_id":"0.0.10088476","amount":8354254546,"timestamp":"1796358023.694728356"},{"account_id":"0.0.10088476","amount":8362257332,"timestamp":"1796258136.285669935"}],"links":{"next":"/api/v1/accounts/0.0.10088476/rewards?limit=3&timestamp=lt:1796258136.285669935"}}
