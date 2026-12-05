@@ -11,3 +11,4 @@ export * from "./ledger-confirm.ts";
 export * from "./accounts-crawl.ts";
 export * from "./kms/kms-signer.ts";
 export * from "./kms/aws-kms.ts";
+export * from "./kms/v11.ts";
