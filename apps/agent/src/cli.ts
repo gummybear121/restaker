@@ -360,6 +360,12 @@ export async function main(argv: string[]): Promise<number> {
           archive,
           ...(conn ? { db: conn.db } : {}),
           ...(config.agentAccountId ? { agentAccountId: config.agentAccountId } : {}),
+          kms: {
+            client: awsKms(config.ledger.awsRegion),
+            keyIds: [config.ledger.kmsOperatorKeyId, config.ledger.kmsKeyId].filter(
+              (k): k is string => k !== undefined,
+            ),
+          },
         });
         for (const c of checks) {
           log[c.status === "alert" ? "fatal" : "info"](c, c.status === "alert" ? `ALERT: ${c.name}` : c.name);

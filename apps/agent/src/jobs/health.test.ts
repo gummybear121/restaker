@@ -1,8 +1,9 @@
+import { generateKeyPairSync } from "node:crypto";
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { Mirror, nodeStakeUpdatePath } from "@restaker/hedera";
+import { Mirror, nodeStakeUpdatePath, type KmsLike } from "@restaker/hedera";
 import {
   periodRoutes,
   startReplayServer,
@@ -40,6 +41,7 @@ describe("runHealth on replayed mainnet period 20792", () => {
       "archive-integrity": "ok",
       "mirror-lag": "ok",
       "outbox-backlog": "skipped",
+      kms: "skipped",
       "agent-balance": "skipped",
     });
   });
@@ -75,6 +77,29 @@ describe("runHealth on replayed mainnet period 20792", () => {
     expect(status(await runHealth(deps, at))["agent-balance"]).toBe("ok");
     const strict = { ...DEFAULT_HEALTH_THRESHOLDS, minAgentBalance: 10n ** 18n };
     expect(status(await runHealth(deps, at, strict))["agent-balance"]).toBe("alert");
+  });
+
+  it("reports KMS reachable when every configured key returns a usable public key", async () => {
+    const ed = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" });
+    const client: KmsLike = {
+      getPublicKey: async () => ({ PublicKey: ed }),
+      sign: async () => ({ Signature: new Uint8Array(64) }),
+    };
+    const at = new Date("2026-12-05T00:00:30Z");
+    const deps = {
+      mirror: mirror(),
+      archive: new FileArchive(dir),
+      kms: { client, keyIds: ["alias/a", "alias/b"] },
+    };
+    const kms = (await runHealth(deps, at)).find((c) => c.name === "kms");
+    expect(kms).toEqual({ name: "kms", status: "ok", detail: "alias/a: ed25519, alias/b: ed25519" });
+
+    const down: KmsLike = {
+      ...client,
+      getPublicKey: async () => Promise.reject(new Error("AccessDeniedException")),
+    };
+    const r = await runHealth({ ...deps, kms: { client: down, keyIds: ["alias/a"] } }, at);
+    expect(status(r)["kms"]).toBe("alert");
   });
 
   it("turns a failing check into an alert instead of throwing", async () => {

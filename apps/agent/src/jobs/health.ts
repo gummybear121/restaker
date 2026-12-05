@@ -1,8 +1,8 @@
 import { mirrorTimestampSeconds, periodOf, periodStartSeconds } from "@restaker/core";
 import type { Db } from "@restaker/db";
 import { countPendingLedgerMessages } from "@restaker/db";
-import type { Mirror } from "@restaker/hedera";
-import { fetchAccount } from "@restaker/hedera";
+import type { KmsLike, Mirror } from "@restaker/hedera";
+import { fetchAccount, kmsSigner } from "@restaker/hedera";
 import { z } from "zod";
 import type { FileArchive } from "../archive/file-archive.ts";
 import { ALERT_OFFSET_S } from "../daemon.ts";
@@ -10,7 +10,8 @@ import { ALERT_OFFSET_S } from "../daemon.ts";
 /**
  * Observability baseline (build plan Phase 1 task G; `health` job every 10 min in Section 4.5).
  * Alerts on: a missed period, archive gaps or corruption, a stale mirror, an outbox backlog, and a low
- * agent balance. Checks whose inputs do not exist yet (database, agent account) report "skipped".
+ * agent balance, and KMS reachability. Checks whose inputs do not exist yet (database, agent account,
+ * KMS keys) report "skipped".
  */
 export type CheckStatus = "ok" | "alert" | "skipped";
 
@@ -25,6 +26,8 @@ export interface HealthDeps {
   archive: FileArchive;
   db?: Db;
   agentAccountId?: string;
+  /** KMS client and the key IDs to probe (operator, ledger). */
+  kms?: { client: KmsLike; keyIds: string[] };
 }
 
 export interface HealthThresholds {
@@ -93,6 +96,13 @@ export async function runHealth(
       const pending = await countPendingLedgerMessages(deps.db);
       const detail = `${pending} pending ledger message(s); limit ${t.outboxBacklog}`;
       return { status: pending <= t.outboxBacklog ? "ok" : "alert", detail };
+    }),
+    guard("kms", async () => {
+      if (!deps.kms || deps.kms.keyIds.length === 0)
+        return { status: "skipped", detail: "no KMS keys configured" };
+      const kinds = [];
+      for (const id of deps.kms.keyIds) kinds.push(`${id}: ${(await kmsSigner(deps.kms.client, id)).kind}`);
+      return { status: "ok", detail: kinds.join(", ") };
     }),
     guard("agent-balance", async () => {
       if (!deps.agentAccountId) return { status: "skipped", detail: "no agent account yet (needs V11)" };
