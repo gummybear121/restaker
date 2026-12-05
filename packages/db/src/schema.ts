@@ -334,7 +334,7 @@ export const ledgerOutbox = pgTable("ledger_outbox", {
   submittedTx: text("submitted_tx"),
 });
 
-/** Append-only. The migration revokes UPDATE and DELETE from the application role. */
+/** Append-only: packages/db/sql/grants.sql revokes UPDATE, DELETE and TRUNCATE from the app role. */
 export const auditLog = pgTable("audit_log", {
   id: bigserial("id", { mode: "bigint" }).primaryKey(),
   at: ts("at").notNull().defaultNow(),

@@ -1,0 +1,21 @@
+# Local development only. Production is RDS Postgres (Section 4.6); credentials come from Secrets Manager.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: restaker
+      POSTGRES_USER: restaker
+      POSTGRES_PASSWORD: restaker-local-only
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./packages/db/sql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U restaker -d restaker"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
