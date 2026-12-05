@@ -1,5 +1,5 @@
-import { and, asc, count, eq } from "drizzle-orm";
-import { ledgerOutbox } from "./schema.ts";
+import { and, asc, count, eq, sum } from "drizzle-orm";
+import { costs, ledgerOutbox } from "./schema.ts";
 import type { Db } from "./store.ts";
 
 /**
@@ -49,18 +49,56 @@ export async function markLedgerSubmitted(db: Db, msgId: string, submittedTx: st
 }
 
 /** Records the topic sequence number and running hash once the mirror shows the message. */
+/** The fee a confirmed ledger message actually cost, from the mirror's charged_tx_fee. */
+export interface HcsFee {
+  txId: string;
+  amount: bigint;
+  /** Staking period of the consensus timestamp. */
+  pd: number;
+}
+
+/**
+ * Records the topic sequence number and running hash once the mirror shows the message, and (when
+ * given) its charged fee as an `hcs` cost, in one transaction. Only a submitted row moves.
+ */
 export async function markLedgerConfirmed(
   db: Db,
   msgId: string,
   topicSeq: bigint,
   runningHash: string,
+  fee?: HcsFee,
 ): Promise<boolean> {
-  const rows = await db
-    .update(ledgerOutbox)
-    .set({ state: "confirmed", topicSeq, runningHash })
-    .where(and(eq(ledgerOutbox.msgId, msgId), eq(ledgerOutbox.state, "submitted")))
-    .returning({ msgId: ledgerOutbox.msgId });
-  return rows.length === 1;
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .update(ledgerOutbox)
+      .set({ state: "confirmed", topicSeq, runningHash })
+      .where(and(eq(ledgerOutbox.msgId, msgId), eq(ledgerOutbox.state, "submitted")))
+      .returning({ msgId: ledgerOutbox.msgId });
+    if (rows.length !== 1) return false;
+    if (fee) {
+      await tx
+        .insert(costs)
+        .values({
+          id: `hcs:${fee.txId}`,
+          kind: "hcs",
+          amount: fee.amount,
+          currency: "tinybar",
+          txId: fee.txId,
+          pd: fee.pd,
+        })
+        .onConflictDoNothing({ target: costs.id });
+    }
+    return true;
+  });
+}
+
+/** Σ HCS fees recorded for one period, tinybar, and how many messages they cover. */
+export async function hcsCostForPeriod(db: Db, pd: number): Promise<{ amount: bigint; messages: number }> {
+  const [row] = await db
+    .select({ amount: sum(costs.amount), messages: count() })
+    .from(costs)
+    .where(and(eq(costs.kind, "hcs"), eq(costs.pd, pd)));
+  return { amount: BigInt(row?.amount ?? "0"), messages: row?.messages ?? 0 };
 }
 
 export interface SubmittedRow extends OutboxRow {

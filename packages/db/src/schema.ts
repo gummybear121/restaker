@@ -291,6 +291,8 @@ export const costs = pgTable("costs", {
   currency: currency("currency").notNull(),
   txId: text("tx_id"),
   invoiceHash: sha256("invoice_hash"),
+  /** Staking period the cost was incurred in (consensus day), for the daily `cost:hcs:<pd>` batch. */
+  pd: pd(),
 });
 
 export const capital = pgTable("capital", {

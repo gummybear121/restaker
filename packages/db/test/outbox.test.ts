@@ -3,13 +3,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrateDatabase } from "../src/migrate.ts";
 import {
   enqueueLedgerMessage,
+  hcsCostForPeriod,
   markLedgerConfirmed,
   markLedgerSubmitted,
   pendingLedgerMessages,
   requeueLedgerMessage,
   submittedLedgerMessages,
 } from "../src/outbox.ts";
-import { ledgerOutbox } from "../src/schema.ts";
+import { costs, ledgerOutbox } from "../src/schema.ts";
 import { createDb } from "../src/store.ts";
 
 const ownerUrl = process.env["TEST_MIGRATION_DATABASE_URL"];
@@ -18,7 +19,10 @@ const PREFIX = "test-outbox:";
 
 describe.skipIf(!ownerUrl || !appUrl)("ledger outbox (live database)", () => {
   let conn: ReturnType<typeof createDb>;
-  const clean = () => conn.db.delete(ledgerOutbox).where(like(ledgerOutbox.msgId, `${PREFIX}%`));
+  const clean = async () => {
+    await conn.db.delete(ledgerOutbox).where(like(ledgerOutbox.msgId, `${PREFIX}%`));
+    await conn.db.delete(costs).where(like(costs.id, "hcs:test-outbox-%"));
+  };
 
   beforeAll(async () => {
     await migrateDatabase(ownerUrl ?? "");
@@ -60,5 +64,24 @@ describe.skipIf(!ownerUrl || !appUrl)("ledger outbox (live database)", () => {
     expect(await requeueLedgerMessage(conn.db, id, tx)).toBe(true);
     expect((await pendingLedgerMessages(conn.db, 500)).some((r) => r.msgId === id)).toBe(true);
     expect(await requeueLedgerMessage(conn.db, id, tx)).toBe(false); // already pending
+  });
+
+  it("records the charged fee with the confirmation, once, and sums a period exactly", async () => {
+    const pd = 99990;
+    const big = 9_007_199_254_740_993n; // 2^53 + 1: must survive the NUMERIC round trip
+    for (const [i, amount] of [
+      [1, 620_999n],
+      [2, big],
+    ] as const) {
+      const id = `${PREFIX}cost:fee-${i}`;
+      const tx = `test-outbox-0.0.1-1796428800-00000001${i}`;
+      await enqueueLedgerMessage(conn.db, id, "{}");
+      await markLedgerSubmitted(conn.db, id, tx);
+      const fee = { txId: tx, amount, pd };
+      expect(await markLedgerConfirmed(conn.db, id, BigInt(i), "ab", fee)).toBe(true);
+      expect(await markLedgerConfirmed(conn.db, id, BigInt(i), "ab", fee)).toBe(false); // not submitted any more
+    }
+    expect(await hcsCostForPeriod(conn.db, pd)).toEqual({ amount: 620_999n + big, messages: 2 });
+    expect(await hcsCostForPeriod(conn.db, pd + 1)).toEqual({ amount: 0n, messages: 0 });
   });
 });

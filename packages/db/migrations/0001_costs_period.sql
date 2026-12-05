@@ -1,0 +1,1 @@
+ALTER TABLE "costs" ADD COLUMN "pd" integer;
