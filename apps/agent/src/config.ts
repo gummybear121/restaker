@@ -18,12 +18,15 @@ const EnvSchema = z.object({
    */
   MIRROR_SOURCES: z.string().optional(),
   LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error", "fatal"]).default("info"),
+  /** Application role (restaker_app). Optional until the database is in use. */
+  DATABASE_URL: z.string().optional(),
 });
 
 export interface AgentConfig {
   archiveDir: string;
   mirrorSources: MirrorSource[];
   logLevel: string;
+  databaseUrl: string | undefined;
 }
 
 /** The workspace root (the directory holding pnpm-workspace.yaml) at or above `from`, else `from`. */
@@ -48,5 +51,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     archiveDir: resolve(findWorkspaceRoot(cwd), e.RESTAKER_ARCHIVE_DIR),
     mirrorSources: sources,
     logLevel: e.LOG_LEVEL,
+    databaseUrl: e.DATABASE_URL,
   };
 }

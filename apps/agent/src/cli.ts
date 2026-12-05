@@ -3,11 +3,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { periodOf } from "@restaker/core";
+import { createDb } from "@restaker/db";
 import { Mirror } from "@restaker/hedera";
 import { FileArchive } from "./archive/file-archive.ts";
 import { loadConfig } from "./config.ts";
 import { runDaemon } from "./daemon.ts";
 import { formatCheck, runCheck } from "./jobs/check.ts";
+import { importArchive } from "./jobs/db-import.ts";
 import { buildReport, formatReport } from "./jobs/report.ts";
 import { runSnapshotJob } from "./jobs/snapshot.ts";
 import { createLogger, type Logger } from "./log.ts";
@@ -23,6 +25,7 @@ const USAGE = `restaker-agent <command>
   ramp [--source NAME] [--path P] [--first-index N] [--steps 10,20,30,40,50] [--step-seconds 10] [--out FILE]
                                              V13 (b): request-rate ramp against one mirror source; stops at the first 429.
                                              {i} in --path becomes a counter, so each request misses the CDN cache
+  db-import                                  copy every archived period into Postgres (DATABASE_URL)
 `;
 
 function buildMirror(log: Logger, sources: ReturnType<typeof loadConfig>["mirrorSources"]): Mirror {
@@ -130,6 +133,20 @@ export async function main(argv: string[]): Promise<number> {
         `${JSON.stringify({ ...result, samples: `${result.samples.length} samples` }, null, 2)}\n`,
       );
       return 0;
+    }
+    case "db-import": {
+      if (!config.databaseUrl) {
+        process.stderr.write("DATABASE_URL is required for db-import\n");
+        return 64;
+      }
+      const conn = createDb(config.databaseUrl);
+      try {
+        const results = await importArchive(archive, conn.db);
+        for (const r of results) log[r.result === "conflict" ? "error" : "info"](r, "period imported");
+        return results.some((r) => r.result === "conflict") ? 2 : 0;
+      } finally {
+        await conn.close();
+      }
     }
     case "daemon": {
       log.info(

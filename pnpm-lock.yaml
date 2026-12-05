@@ -45,6 +45,9 @@ importers:
       '@restaker/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@restaker/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@restaker/hedera':
         specifier: workspace:*
         version: link:../../packages/hedera
@@ -55,6 +58,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
       tsx:
         specifier: 4.23.15
         version: 4.23.15

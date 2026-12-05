@@ -10,11 +10,13 @@
   },
   "dependencies": {
     "@restaker/core": "workspace:*",
+    "@restaker/db": "workspace:*",
     "@restaker/hedera": "workspace:*",
     "pino": "10.4.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "drizzle-orm": "0.45.4",
     "tsx": "4.23.15"
   }
 }
