@@ -30,7 +30,7 @@ Needs Node ≥ 22.12 and pnpm 10.33 (`corepack enable`).
 
 ```sh
 pnpm install
-pnpm ci                       # pins, typecheck, lint, format, tests
+pnpm check                    # pins, typecheck, lint, format, tests
 
 # Check any account against today's snapshot (read-only, public mirror)
 pnpm --filter @restaker/agent agent check 0.0.10223690

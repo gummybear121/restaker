@@ -29,5 +29,5 @@ exact and CI enforces the pins; Agent Kit is optional (its `update_account_tool`
 
 - Built so far: `packages/core`, `packages/hedera` (mirror side only, no SDK yet), `packages/db`,
   `apps/agent`.
-- `tools/check-pins` fails CI on any non-exact version or a broken plan pin; `pnpm ci` runs it first.
+- `tools/check-pins` fails CI on any non-exact version or a broken plan pin; `pnpm check` runs it first.
 - TypeScript is pinned at 6.0.3 because typescript-eslint 8.74 supports `< 6.1`.
