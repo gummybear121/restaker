@@ -21,8 +21,11 @@ build the foundation).
 - **Agent** (`apps/agent`): a write-once, content-addressed daily archive and a daemon that captures
   each period at 00:00:20 UTC.
 - **Read-only account checker** on live mainnet data.
-- **HCS ledger message schema v1** and the **Postgres schema** (not yet wired to a live topic or
-  database).
+- **Postgres**: migrations, an append-only audit log, and `db-import`, which copies the archive into
+  the database and queues each day's `snapshot` message in the HCS ledger outbox (nothing is
+  submitted until the KMS key and the ledger topic exist).
+- **Staking-move transaction builder** (SDK 2.90.1), with a check that refuses any bytes doing more
+  than a stake change, and a minimal **web app** (SDK 2.79.0) that decodes those bytes (V12).
 
 ## Quick start
 
@@ -46,7 +49,17 @@ pnpm --filter @restaker/agent agent daemon
 
 Configuration is by environment variables; see [`.env.example`](.env.example). The archive goes to
 `data/archive` at the workspace root unless `RESTAKER_ARCHIVE_DIR` is set. A local Postgres is in
-[`compose.yaml`](compose.yaml) (`docker compose up -d`).
+[`compose.yaml`](compose.yaml):
+
+```sh
+docker compose up -d --wait
+MIGRATION_DATABASE_URL=postgres://restaker:restaker-local-only@127.0.0.1:5432/restaker \
+  pnpm --filter @restaker/db db:migrate
+DATABASE_URL=postgres://restaker_app:restaker-app-local-only@127.0.0.1:5432/restaker \
+  pnpm --filter @restaker/agent agent db-import
+```
+
+The database tests run when `TEST_MIGRATION_DATABASE_URL` and `TEST_DATABASE_URL` are set (as in CI).
 
 Example (2026-12-05, period 20792):
 
@@ -61,16 +74,18 @@ Account 0.0.10223690 on 2026-12-05 (period 20792)
 
 ## Layout
 
-| Path                | What                                                       |
-| ------------------- | ---------------------------------------------------------- |
-| `packages/core`     | Pure functions and schemas. No SDK, no I/O.                |
-| `packages/hedera`   | Mirror client, failover, period detector, snapshot fetcher |
-| `packages/db`       | drizzle-orm schema, local Postgres roles and grants        |
-| `apps/agent`        | CLI and daemon: snapshot, verify, report, check            |
-| `tools/check-pins`  | Fails CI on non-exact versions or broken plan pins         |
-| `docs/adr`          | Architecture decision records                              |
-| `docs/verification` | V1–V14 gating tests and the M1 reserve measurement         |
-| `ops/launchd`       | macOS service template for the snapshot daemon             |
+| Path                   | What                                                                             |
+| ---------------------- | -------------------------------------------------------------------------------- |
+| `packages/core`        | Pure functions and schemas. No SDK, no I/O.                                      |
+| `packages/hedera`      | Mirror client, failover, period detector, snapshot fetcher, staking-move builder |
+| `packages/db`          | drizzle-orm schema, migrations, grants, archive store, ledger outbox             |
+| `apps/agent`           | CLI and daemon: snapshot, verify, report, check, db-import                       |
+| `apps/web`             | Next.js app on the wallet stack (SDK 2.79.0)                                     |
+| `tools/check-pins`     | Fails CI on non-exact versions or broken plan pins                               |
+| `tools/v12-sdk-compat` | V12: server bytes (SDK 2.90.1) decode in the web SDK (2.79.0)                    |
+| `docs/adr`             | Architecture decision records                                                    |
+| `docs/verification`    | V1–V14 gating tests and the M1 reserve measurement                               |
+| `ops/launchd`          | macOS service template for the snapshot daemon                                   |
 
 ## Principles
 
