@@ -1,4 +1,6 @@
 #!/usr/bin/env -S npx tsx
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { periodOf } from "@restaker/core";
 import { Mirror } from "@restaker/hedera";
@@ -9,6 +11,7 @@ import { formatCheck, runCheck } from "./jobs/check.ts";
 import { buildReport, formatReport } from "./jobs/report.ts";
 import { runSnapshotJob } from "./jobs/snapshot.ts";
 import { createLogger, type Logger } from "./log.ts";
+import { runRamp } from "./verification/mirror-ramp.ts";
 
 const USAGE = `restaker-agent <command>
 
@@ -17,6 +20,9 @@ const USAGE = `restaker-agent <command>
   daemon                                     capture today if missing, then every day at 00:00:20 UTC
   check <0.0.x>                              read-only check of one account against today's snapshot
   report                                     R self-check, golden node rates and V10 over the archive
+  ramp [--source NAME] [--path P] [--first-index N] [--steps 10,20,30,40,50] [--step-seconds 10] [--out FILE]
+                                             V13 (b): request-rate ramp against one mirror source; stops at the first 429.
+                                             {i} in --path becomes a counter, so each request misses the CDN cache
 `;
 
 function buildMirror(log: Logger, sources: ReturnType<typeof loadConfig>["mirrorSources"]): Mirror {
@@ -79,6 +85,51 @@ export async function main(argv: string[]): Promise<number> {
         report.rateChecks.some((c) => !c.ok && c.exact) ||
         report.golden.some((g) => g.mismatches.length > 0);
       return failed ? 1 : 0;
+    }
+    case "ramp": {
+      const { values } = parseArgs({
+        args: rest,
+        options: {
+          source: { type: "string" },
+          path: { type: "string", default: "/api/v1/network/stake" },
+          steps: { type: "string", default: "10,20,30,40,50" },
+          "step-seconds": { type: "string", default: "10" },
+          "first-index": { type: "string", default: "0" },
+          out: { type: "string" },
+        },
+      });
+      const source = values.source
+        ? config.mirrorSources.find((s) => s.name === values.source)
+        : config.mirrorSources.at(-1);
+      if (!source) {
+        process.stderr.write(
+          `unknown source ${values.source}; configured: ${config.mirrorSources.map((s) => s.name).join(", ")}\n`,
+        );
+        return 64;
+      }
+      const steps = values.steps.split(",").map(Number);
+      if (steps.some((r) => !Number.isFinite(r) || r <= 0 || r > 50)) {
+        process.stderr.write(
+          "steps must be positive and at most 50 RPS (the public mirror's published limit)\n",
+        );
+        return 64;
+      }
+      log.info({ source: source.name, path: values.path, steps }, "ramp start");
+      const result = await runRamp({
+        source,
+        path: values.path,
+        firstIndex: Number(values["first-index"]),
+        steps,
+        stepSeconds: Number(values["step-seconds"]),
+      });
+      if (values.out) {
+        mkdirSync(dirname(values.out), { recursive: true });
+        writeFileSync(values.out, `${JSON.stringify(result, null, 2)}\n`);
+      }
+      process.stdout.write(
+        `${JSON.stringify({ ...result, samples: `${result.samples.length} samples` }, null, 2)}\n`,
+      );
+      return 0;
     }
     case "daemon": {
       log.info(
