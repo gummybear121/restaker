@@ -21,6 +21,7 @@ import { FileArchive } from "./archive/file-archive.ts";
 import { loadConfig } from "./config.ts";
 import { runDaemon } from "./daemon.ts";
 import { formatCheck, runCheck } from "./jobs/check.ts";
+import { runAccountCrawl } from "./jobs/crawl-accounts.ts";
 import { importArchive } from "./jobs/db-import.ts";
 import { runHealth } from "./jobs/health.ts";
 import { queueHcsCost } from "./jobs/ledger-costs.ts";
@@ -44,6 +45,10 @@ const USAGE = `restaker-agent <command>
                                              V13 (b): request-rate ramp against one mirror source; stops at the first 429.
                                              {i} in --path becomes a counter, so each request misses the CDN cache
   db-import                                  copy every archived period into Postgres (DATABASE_URL)
+  crawl-accounts --max-pages N | --all [--min-hbar 10000] [--out FILE]
+                                             weekly crawl of accounts at or above the minimum, classified against today's
+                                             snapshot; prints segment totals and stake per removed node_id. ~1,057 pages
+                                             of 100 at ≤10 req/s when --all. Only a whole crawl is stored (DATABASE_URL)
   health                                     period, archive, mirror lag, outbox and agent balance checks
   ledger-write                               one HCS ledger outbox pass: confirm submitted, then sign (KMS) and send pending.
                                              Needs DATABASE_URL, AGENT_ACCOUNT_ID, LEDGER_TOPIC_ID, KMS_LEDGER_KEY_ID
@@ -152,6 +157,59 @@ export async function main(argv: string[]): Promise<number> {
       } finally {
         sender.close();
         await conn.close();
+      }
+    }
+    case "crawl-accounts": {
+      const { values } = parseArgs({
+        args: rest,
+        options: {
+          "max-pages": { type: "string" },
+          all: { type: "boolean" },
+          "min-hbar": { type: "string" },
+          out: { type: "string" },
+        },
+      });
+      const maxPages = values["max-pages"] === undefined ? undefined : Number(values["max-pages"]);
+      if ((maxPages === undefined) === !values.all || (maxPages !== undefined && !(maxPages >= 1))) {
+        process.stderr.write("crawl-accounts needs exactly one of --max-pages N (N ≥ 1) or --all\n");
+        return 64;
+      }
+      const minHbar = values["min-hbar"] ?? "10000";
+      if (!/^[1-9]\d*$/.test(minHbar)) {
+        process.stderr.write("--min-hbar must be a positive whole number of HBAR\n");
+        return 64;
+      }
+      const conn = config.databaseUrl ? createDb(config.databaseUrl) : undefined;
+      try {
+        const r = await runAccountCrawl(
+          { mirror: buildMirror(log, config.mirrorSources), archive, ...(conn ? { db: conn.db } : {}) },
+          {
+            minTinybar: BigInt(minHbar) * 100_000_000n,
+            ...(maxPages === undefined ? {} : { maxPages }),
+            onPage: (page, n) => {
+              if (page % 50 === 0) log.info({ page, accounts: n }, "crawl progress");
+            },
+          },
+        );
+        const json = JSON.stringify(r, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v), 2);
+        if (values.out) {
+          mkdirSync(dirname(values.out), { recursive: true });
+          writeFileSync(values.out, `${json}\n`);
+        }
+        process.stdout.write(`${json}\n`);
+        log.info(
+          {
+            scanId: r.scanId,
+            pages: r.pages,
+            complete: r.complete,
+            accounts: r.summary.accounts,
+            stored: r.stored,
+          },
+          "account crawl done",
+        );
+        return 0;
+      } finally {
+        await conn?.close();
       }
     }
     case "ledger-costs": {
