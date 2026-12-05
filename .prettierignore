@@ -1,0 +1,4 @@
+pnpm-lock.yaml
+buildplan.md
+data/
+**/fixtures/**/*.json
