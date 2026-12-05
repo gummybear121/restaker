@@ -4,10 +4,13 @@ import type { StakeNetwork } from "@restaker/core";
 import { StakeMoveIntentSchema, stakeMoveParamsAt, stakeMoveProblems } from "@restaker/core";
 import type { Mirror } from "@restaker/hedera";
 import { fetchNetworkNodes, prepareStakeMove } from "@restaker/hedera";
+import { registerCheckerRoutes } from "./checker.ts";
 
 export interface ApiOptions {
   network: StakeNetwork;
   mirror: Mirror;
+  /** Mainnet mirror for the read-only checker and node-health routes; omitted means no such routes. */
+  checkMirror?: Mirror;
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
@@ -17,6 +20,7 @@ export function buildServer(opts: ApiOptions): FastifyInstance {
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 4_096 });
 
   app.get("/v1/health", async () => ({ ok: true, network: opts.network }));
+  if (opts.checkMirror) registerCheckerRoutes(app, { mirror: opts.checkMirror, now });
 
   /**
    * Builds fresh, unsigned stake-move bytes at click time (build plan Section 3.1). Bytes are never

@@ -6,6 +6,7 @@ const config = loadApiConfig();
 const app = buildServer({
   network: config.network,
   mirror: new Mirror(config.mirrorSources),
+  checkMirror: new Mirror(config.checkMirrorSources),
   logger: { level: config.logLevel },
 });
 await app.listen({ host: config.host, port: config.port });

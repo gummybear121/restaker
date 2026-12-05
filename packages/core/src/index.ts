@@ -12,6 +12,7 @@ export * from "./move-economics.ts";
 export * from "./projection.ts";
 export * from "./allocator.ts";
 export * from "./node-events.ts";
+export * from "./node-health.ts";
 export * from "./fee.ts";
 export * from "./checker.ts";
 export * from "./self-check.ts";

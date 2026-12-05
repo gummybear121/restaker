@@ -19,6 +19,8 @@ const EnvSchema = z.object({
    * mirror is appended if not listed.
    */
   API_MIRROR_SOURCES: z.string().optional(),
+  /** Mainnet mirror sources for the read-only checker, same JSON form. The public mainnet mirror is appended. */
+  CHECK_MIRROR_SOURCES: z.string().optional(),
   API_HOST: z.string().default("127.0.0.1"),
   API_PORT: z.coerce.number().int().min(1).max(65_535).default(3001),
   LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error", "fatal"]).default("info"),
@@ -27,24 +29,31 @@ const EnvSchema = z.object({
 export interface ApiConfig {
   network: StakeNetwork;
   mirrorSources: MirrorSource[];
+  checkMirrorSources: MirrorSource[];
   host: string;
   port: number;
   logLevel: string;
 }
 
-export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
-  const e = EnvSchema.parse(env);
-  const listed = e.API_MIRROR_SOURCES ? z.array(SourceSchema).parse(JSON.parse(e.API_MIRROR_SOURCES)) : [];
+/** Ordered sources from JSON, with the network's public mirror appended if not listed. */
+function sourcesFor(json: string | undefined, network: StakeNetwork): MirrorSource[] {
+  const listed = json ? z.array(SourceSchema).parse(JSON.parse(json)) : [];
   const sources: MirrorSource[] = listed.map((s) => ({
     name: s.name,
     baseUrl: s.baseUrl,
     ...(s.headers ? { headers: s.headers } : {}),
   }));
-  const fallback = publicMirror(e.RESTAKER_NETWORK);
+  const fallback = publicMirror(network);
   if (!sources.some((s) => s.baseUrl === fallback.baseUrl)) sources.push(fallback);
+  return sources;
+}
+
+export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
+  const e = EnvSchema.parse(env);
   return {
     network: e.RESTAKER_NETWORK,
-    mirrorSources: sources,
+    mirrorSources: sourcesFor(e.API_MIRROR_SOURCES, e.RESTAKER_NETWORK),
+    checkMirrorSources: sourcesFor(e.CHECK_MIRROR_SOURCES, "mainnet"),
     host: e.API_HOST,
     port: e.API_PORT,
     logLevel: e.LOG_LEVEL,

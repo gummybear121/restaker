@@ -7,15 +7,18 @@ interface Manifest {
 }
 
 /**
- * A fetch that serves the recorded real testnet responses by path+query, and 404 for anything else.
- * `failWith` answers every request with that status instead (no invented bodies either way).
+ * A fetch that serves the real responses recorded in `dir`'s manifest by path+query, and 404 for anything
+ * else. `failWith` answers every request with that status instead (no invented bodies either way).
  */
-export function replayTestnetNodes(opts: { failWith?: number } = {}): { fetch: typeof fetch; log: string[] } {
-  const manifest = JSON.parse(readFileSync(join(TESTNET_NODES_DIR, "manifest.json"), "utf8")) as Manifest;
+export function replayRecorded(
+  dir: string,
+  opts: { failWith?: number } = {},
+): { fetch: typeof fetch; log: string[] } {
+  const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Manifest;
   const routes = new Map<string, string>();
   for (const f of manifest.files) {
     const u = new URL(f.url);
-    routes.set(`${u.pathname}${u.search}`, readFileSync(join(TESTNET_NODES_DIR, f.file), "utf8"));
+    routes.set(`${u.pathname}${u.search}`, readFileSync(join(dir, f.file), "utf8"));
   }
   const log: string[] = [];
   const replay: typeof fetch = async (input) => {
@@ -30,4 +33,9 @@ export function replayTestnetNodes(opts: { failWith?: number } = {}): { fetch: t
     return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
   };
   return { fetch: replay, log };
+}
+
+/** The recorded real testnet /network/nodes pages. */
+export function replayTestnetNodes(opts: { failWith?: number } = {}): { fetch: typeof fetch; log: string[] } {
+  return replayRecorded(TESTNET_NODES_DIR, opts);
 }

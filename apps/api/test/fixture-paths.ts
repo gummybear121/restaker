@@ -18,3 +18,6 @@ export const MOVE_FIXTURE = join(
   "stake-move",
   "testnet-prepared.json",
 );
+
+/** Real mainnet snapshot and accounts of period 20792 (2026-12-05), archived by the agent. */
+export const MAINNET_PD_20792_DIR = join(ROOT, "packages", "core", "test", "fixtures", "mainnet", "pd-20792");
