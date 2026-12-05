@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { periodOf } from "@restaker/core";
 import { createDb } from "@restaker/db";
-import { Mirror } from "@restaker/hedera";
+import { awsKms, Mirror, runV11 } from "@restaker/hedera";
 import { FileArchive } from "./archive/file-archive.ts";
 import { loadConfig } from "./config.ts";
 import { runDaemon } from "./daemon.ts";
@@ -28,6 +28,9 @@ const USAGE = `restaker-agent <command>
                                              {i} in --path becomes a counter, so each request misses the CDN cache
   db-import                                  copy every archived period into Postgres (DATABASE_URL)
   health                                     period, archive, mirror lag, outbox and agent balance checks
+  v11 [--ed25519-key ID] [--ecdsa-key ID] [--region R] [--out FILE]
+                                             V11 on testnet: KMS signatures accepted by Hedera, with the negative control.
+                                             Needs AWS credentials, TESTNET_FUNDER_ID and TESTNET_FUNDER_KEY (DER, testnet only)
 `;
 
 function buildMirror(log: Logger, sources: ReturnType<typeof loadConfig>["mirrorSources"]): Mirror {
@@ -90,6 +93,39 @@ export async function main(argv: string[]): Promise<number> {
         report.rateChecks.some((c) => !c.ok && c.exact) ||
         report.golden.some((g) => g.mismatches.length > 0);
       return failed ? 1 : 0;
+    }
+    case "v11": {
+      const { values } = parseArgs({
+        args: rest,
+        options: {
+          "ed25519-key": { type: "string" },
+          "ecdsa-key": { type: "string" },
+          region: { type: "string", default: process.env["AWS_REGION"] ?? "us-east-1" },
+          out: { type: "string" },
+        },
+      });
+      const funderId = process.env["TESTNET_FUNDER_ID"];
+      const funderKey = process.env["TESTNET_FUNDER_KEY"];
+      if (!funderId || !funderKey || (!values["ed25519-key"] && !values["ecdsa-key"])) {
+        process.stderr.write(
+          "v11 needs --ed25519-key and/or --ecdsa-key, plus TESTNET_FUNDER_ID and TESTNET_FUNDER_KEY (DER)\n",
+        );
+        return 64;
+      }
+      const result = await runV11({
+        kms: awsKms(values.region),
+        ...(values["ed25519-key"] ? { ed25519KeyId: values["ed25519-key"] } : {}),
+        ...(values["ecdsa-key"] ? { ecdsaKeyId: values["ecdsa-key"] } : {}),
+        funderAccountId: funderId,
+        funderKeyDer: funderKey,
+      });
+      for (const s of result.steps) log[s.ok ? "info" : "error"](s, s.ok ? "as expected" : "UNEXPECTED");
+      if (values.out) {
+        mkdirSync(dirname(values.out), { recursive: true });
+        writeFileSync(values.out, `${JSON.stringify(result, null, 2)}\n`);
+      }
+      process.stdout.write(`${JSON.stringify(result.passed)}\n`);
+      return result.steps.every((s) => s.ok) ? 0 : 1;
     }
     case "ramp": {
       const { values } = parseArgs({
