@@ -31,6 +31,7 @@ pulled through a capped HBAR allowance. Every decision, cost and fee is written 
 | **Staking-move bytes** built server-side (SDK 2.90.1) and checked in the web app (SDK 2.79.0)      | `docs/verification/V12.md`                                 |
 | **Postgres store and HCS ledger outbox**: day 20792 stored, `snapshot:20792` queued                | `agent db-import`, `docs/verification/`                    |
 | **Health checks**: missed period, archive integrity, mirror lag, outbox backlog, agent balance     | `agent health`                                             |
+| **Public mirror limits measured** (V13): no 429 up to 49 RPS; `balance=false` breaks the filter    | `docs/verification/V13.md`                                 |
 
 Example from the checker (2026-12-05, period 20792):
 
