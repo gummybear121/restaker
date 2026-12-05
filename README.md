@@ -24,8 +24,11 @@ build the foundation).
 - **Postgres**: migrations, an append-only audit log, and `db-import`, which copies the archive into
   the database and queues each day's `snapshot` message in the HCS ledger outbox (nothing is
   submitted until the KMS key and the ledger topic exist).
-- **Staking-move transaction builder** (SDK 2.90.1), with a check that refuses any bytes doing more
-  than a stake change, and a minimal **web app** (SDK 2.79.0) that decodes those bytes (V12).
+- **Staking moves (V12):** `apps/api` builds the move bytes with SDK 2.90.1; `apps/web` (SDK 2.79.0)
+  checks them before any wallet sees them. Wallet signing waits for a Reown project ID (V1).
+- **HCS ledger plumbing:** message builders, signed single-chunk topic messages through an external
+  signer (KMS after V11), mirror confirmation, and an outbox writer that never submits twice.
+- **`agent health`:** missed period, archive integrity, mirror lag, outbox backlog, agent balance.
 
 ## Quick start
 
@@ -74,18 +77,18 @@ Account 0.0.10223690 on 2026-12-05 (period 20792)
 
 ## Layout
 
-| Path                   | What                                                                             |
-| ---------------------- | -------------------------------------------------------------------------------- |
-| `packages/core`        | Pure functions and schemas. No SDK, no I/O.                                      |
-| `packages/hedera`      | Mirror client, failover, period detector, snapshot fetcher, staking-move builder |
-| `packages/db`          | drizzle-orm schema, migrations, grants, archive store, ledger outbox             |
-| `apps/agent`           | CLI and daemon: snapshot, verify, report, check, db-import                       |
-| `apps/web`             | Next.js app on the wallet stack (SDK 2.79.0)                                     |
-| `tools/check-pins`     | Fails CI on non-exact versions or broken plan pins                               |
-| `tools/v12-sdk-compat` | V12: server bytes (SDK 2.90.1) decode in the web SDK (2.79.0)                    |
-| `docs/adr`             | Architecture decision records                                                    |
-| `docs/verification`    | V1–V14 gating tests and the M1 reserve measurement                               |
-| `ops/launchd`          | macOS service template for the snapshot daemon                                   |
+| Path                | What                                                                              |
+| ------------------- | --------------------------------------------------------------------------------- |
+| `packages/core`     | Pure functions and schemas. No SDK, no I/O.                                       |
+| `packages/hedera`   | Mirror client, failover, period detector, snapshots, move and ledger transactions |
+| `packages/db`       | drizzle-orm schema, migrations, grants, archive store, ledger outbox              |
+| `apps/agent`        | CLI and daemon: snapshot, verify, report, check, db-import, health, ledger writer |
+| `apps/api`          | Fastify API: prepares staking-move bytes (SDK 2.90.1)                             |
+| `apps/web`          | Next.js app on the wallet stack (SDK 2.79.0)                                      |
+| `tools/check-pins`  | Fails CI on non-exact versions or broken plan pins                                |
+| `docs/adr`          | Architecture decision records                                                     |
+| `docs/verification` | V1–V14 gating tests and the M1 reserve measurement                                |
+| `ops/launchd`       | macOS service template for the snapshot daemon                                    |
 
 ## Principles
 
