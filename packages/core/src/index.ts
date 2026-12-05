@@ -24,6 +24,7 @@ export * from "./consent.ts";
 export * from "./holder-alerts.ts";
 export * from "./fee.ts";
 export * from "./checker.ts";
+export * from "./scan-summary.ts";
 export * from "./self-check.ts";
 export * from "./ledger/messages.ts";
 export * from "./base64.ts";
