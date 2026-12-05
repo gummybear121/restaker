@@ -95,3 +95,31 @@ describe("runDaemon", () => {
     expect(d.archive.periods()).toEqual([20792]);
   });
 });
+
+describe("takeReserve (M1)", () => {
+  it("started at 00:10, waits until 00:30 UTC and archives the reading", async () => {
+    const d = deps();
+    let t = Date.parse("2026-12-05T00:10:00Z");
+    const sleeps: number[] = [];
+    await runDaemon(d, log, {
+      now: () => new Date(t),
+      sleep: async (ms) => {
+        t += ms;
+        sleeps.push(ms);
+      },
+      maxDays: 0,
+    });
+    expect(sleeps).toContain(20 * 60_000);
+    expect(d.archive.manifest(20792).files.map((f) => f.file)).toContain("m1-account-0.0.800.json");
+  });
+
+  it("skips the day when started after the 00:30-01:30 window (as on a mid-afternoon restart)", async () => {
+    const d = deps();
+    await runDaemon(d, log, {
+      now: () => new Date("2026-12-05T14:30:00Z"),
+      sleep: async () => undefined,
+      maxDays: 0,
+    });
+    expect(d.archive.manifest(20792).files.map((f) => f.file)).not.toContain("m1-account-0.0.800.json");
+  });
+});

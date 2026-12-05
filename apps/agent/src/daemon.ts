@@ -3,6 +3,8 @@ import { defaultSleep, PeriodNotDetectedError } from "@restaker/hedera";
 import type { Logger } from "./log.ts";
 import type { SnapshotJobDeps, SnapshotSummary } from "./jobs/snapshot.ts";
 import { PeriodNotOpenError, runSnapshotJob } from "./jobs/snapshot.ts";
+import type { ReserveReading } from "./jobs/reserve.ts";
+import { M1_ACCOUNT_FILE, RESERVE_OFFSET_S, runReserveJob } from "./jobs/reserve.ts";
 
 /** Job schedule offsets from 00:00 UTC (build plan Section 4.5). */
 export const DETECT_OFFSET_S = 20;
@@ -55,6 +57,45 @@ export async function captureDay(
   }
 }
 
+/** M1 readings are taken between 00:30 and 01:30 UTC; outside that window the day is skipped. */
+const RESERVE_WINDOW_S = 60 * 60;
+
+/** Waits for 00:30 UTC and takes the M1 reserve reading. Never throws: M1 is a measurement, not a gate. */
+export async function takeReserve(
+  deps: SnapshotJobDeps,
+  log: Logger,
+  period: number,
+  opts: DaemonOptions = {},
+): Promise<ReserveReading | undefined> {
+  const sleep = opts.sleep ?? defaultSleep;
+  const now = opts.now ?? (() => new Date());
+  if (deps.archive.manifest(period).files.some((f) => f.file === M1_ACCOUNT_FILE)) return undefined;
+  const opens = (periodStartSeconds(period) + RESERVE_OFFSET_S) * 1000;
+  await sleep(Math.max(0, opens - now().getTime()));
+  if (now().getTime() > opens + RESERVE_WINDOW_S * 1000) {
+    log.warn({ period }, "M1 reserve window (00:30-01:30 UTC) already passed; skipping today");
+    return undefined;
+  }
+  try {
+    const r = await runReserveJob(deps, period);
+    log.info(
+      {
+        period,
+        balance: r.balance.toString(),
+        balanceAt: r.balanceAt,
+        unreserved: r.unreserved.toString(),
+        reserved: r.reserved.toString(),
+        status: r.status,
+      },
+      "M1 reserve reading archived",
+    );
+    return r;
+  } catch (err) {
+    log.error({ period, err: String(err) }, "M1 reserve reading failed");
+    return undefined;
+  }
+}
+
 export async function runDaemon(deps: SnapshotJobDeps, log: Logger, opts: DaemonOptions = {}): Promise<void> {
   const sleep = opts.sleep ?? defaultSleep;
   const now = opts.now ?? (() => new Date());
@@ -68,6 +109,7 @@ export async function runDaemon(deps: SnapshotJobDeps, log: Logger, opts: Daemon
     log.info({ summary }, "snapshot archived");
     opts.onSnapshot?.(summary);
   }
+  await takeReserve(deps, log, today, opts);
 
   for (let day = 0; opts.maxDays === undefined || day < opts.maxDays; day++) {
     const at = nextDailyRun(now(), DETECT_OFFSET_S);
@@ -77,5 +119,6 @@ export async function runDaemon(deps: SnapshotJobDeps, log: Logger, opts: Daemon
     const summary = await captureDay(deps, log, period, opts);
     log.info({ summary }, "snapshot archived");
     opts.onSnapshot?.(summary);
+    await takeReserve(deps, log, period, opts);
   }
 }
