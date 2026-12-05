@@ -142,8 +142,9 @@ export async function main(argv: string[]): Promise<number> {
       const conn = createDb(config.databaseUrl);
       try {
         const results = await importArchive(archive, conn.db);
-        for (const r of results) log[r.result === "conflict" ? "error" : "info"](r, "period imported");
-        return results.some((r) => r.result === "conflict") ? 2 : 0;
+        const bad = (r: (typeof results)[number]) => r.result === "conflict" || r.ledger === "conflict";
+        for (const r of results) log[bad(r) ? "error" : "info"](r, "period imported");
+        return results.some(bad) ? 2 : 0;
       } finally {
         await conn.close();
       }

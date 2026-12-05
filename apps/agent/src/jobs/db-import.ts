@@ -1,6 +1,13 @@
-import { balanceRatio, formatDec, NetworkStakeSchema, parseMirrorJson } from "@restaker/core";
-import type { Db, PeriodRecord, StoreResult } from "@restaker/db";
-import { storePeriod } from "@restaker/db";
+import {
+  balanceRatio,
+  encodeLedgerMessage,
+  formatDec,
+  NetworkStakeSchema,
+  parseMirrorJson,
+  snapshotLedgerMessage,
+} from "@restaker/core";
+import type { Db, EnqueueResult, PeriodRecord, StoreResult } from "@restaker/db";
+import { enqueueLedgerMessage, storePeriod } from "@restaker/db";
 import { z } from "zod";
 import type { FileArchive } from "../archive/file-archive.ts";
 import { loadArchivedSnapshot } from "./report.ts";
@@ -57,14 +64,35 @@ export function periodRecord(archive: FileArchive, period: number): PeriodRecord
   };
 }
 
-/** Copies every archived period into Postgres. Idempotent; a conflict is reported, never overwritten. */
-export async function importArchive(
-  archive: FileArchive,
-  db: Db,
-): Promise<{ period: number; result: StoreResult }[]> {
-  const out: { period: number; result: StoreResult }[] = [];
+export interface ImportResult {
+  period: number;
+  result: StoreResult;
+  /** The `snapshot` ledger message for HCS; not queued when the stored period conflicts. */
+  ledger: EnqueueResult | "skipped";
+}
+
+/**
+ * Copies every archived period into Postgres and queues its `snapshot` ledger message. Idempotent:
+ * the message timestamp is the archive's detection time, so a re-run queues the identical payload.
+ * A conflict is reported, never overwritten.
+ */
+export async function importArchive(archive: FileArchive, db: Db): Promise<ImportResult[]> {
+  const out: ImportResult[] = [];
   for (const period of archive.periods()) {
-    out.push({ period, result: await storePeriod(db, periodRecord(archive, period)) });
+    const record = periodRecord(archive, period);
+    const result = await storePeriod(db, record);
+    let ledger: ImportResult["ledger"] = "skipped";
+    if (result !== "conflict") {
+      const stakeSource = archive.manifest(period).files.find((f) => f.file === "network-stake.json")?.source;
+      const msg = snapshotLedgerMessage(
+        loadArchivedSnapshot(archive, period),
+        record.digest,
+        stakeSource ?? "unknown",
+        record.detectedAt,
+      );
+      ledger = await enqueueLedgerMessage(db, msg.id, encodeLedgerMessage(msg));
+    }
+    out.push({ period, result, ledger });
   }
   return out;
 }

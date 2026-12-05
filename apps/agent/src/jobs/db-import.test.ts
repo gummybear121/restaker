@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createDb, networkSnapshots, nodeSnapshots, periods } from "@restaker/db";
+import { createDb, ledgerOutbox, networkSnapshots, nodeSnapshots, periods } from "@restaker/db";
 import { migrateDatabase } from "../../../../packages/db/src/migrate.ts";
 import { Mirror } from "@restaker/hedera";
 import { eq } from "drizzle-orm";
@@ -54,19 +54,30 @@ const ownerUrl = process.env["TEST_MIGRATION_DATABASE_URL"];
 const appUrl = process.env["TEST_DATABASE_URL"];
 
 describe.skipIf(!ownerUrl || !appUrl)("importArchive (live database)", () => {
-  it("imports once, then reports unchanged", async () => {
+  it("imports once and queues the snapshot ledger message, then reports unchanged and duplicate", async () => {
     await migrateDatabase(ownerUrl ?? "");
     const conn = createDb(appUrl ?? "");
     const clean = async () => {
       await conn.db.delete(nodeSnapshots).where(eq(nodeSnapshots.pd, 20792));
       await conn.db.delete(networkSnapshots).where(eq(networkSnapshots.pd, 20792));
       await conn.db.delete(periods).where(eq(periods.pd, 20792));
+      await conn.db.delete(ledgerOutbox).where(eq(ledgerOutbox.msgId, "snapshot:20792"));
     };
     try {
       await clean();
       const archive = await archived();
-      expect(await importArchive(archive, conn.db)).toEqual([{ period: 20792, result: "inserted" }]);
-      expect(await importArchive(archive, conn.db)).toEqual([{ period: 20792, result: "unchanged" }]);
+      expect(await importArchive(archive, conn.db)).toEqual([
+        { period: 20792, result: "inserted", ledger: "queued" },
+      ]);
+      expect(await importArchive(archive, conn.db)).toEqual([
+        { period: 20792, result: "unchanged", ledger: "duplicate" },
+      ]);
+      const [row] = await conn.db.select().from(ledgerOutbox).where(eq(ledgerOutbox.msgId, "snapshot:20792"));
+      expect(JSON.parse(row?.payload ?? "{}")).toMatchObject({
+        t: "snapshot",
+        R: "4967",
+        sha: "13fbcd6967037a2788443b470091a555396b7950ec769b40fe98e0711a7f6b06",
+      });
     } finally {
       await clean();
       await conn.close();
