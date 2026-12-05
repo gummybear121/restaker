@@ -4,7 +4,12 @@
   macOS user agent that keeps the Restaker snapshot daemon running until the AWS
   deployment exists (Phase 1 task D). Not installed automatically. To install:
 
-    1. Replace REPO_DIR and HOME_DIR below with absolute paths.
+    0. REPO_DIR must be outside ~/Documents, ~/Desktop and ~/Downloads: macOS privacy
+       controls block launchd agents there ("Operation not permitted", exit 126). Run from
+       a clone such as ~/.restaker/app (git clone <repo> ~/.restaker/app; pnpm install).
+       Update it with git pull, then launchctl kickstart -k gui/$(id -u)/com.restaker.snapshot-daemon
+    1. Replace REPO_DIR and HOME_DIR below with absolute paths, and put the directory of
+       your node binary first in PATH (e.g. ~/.nvm/versions/node/vX/bin).
     2. cp ops/launchd/com.restaker.snapshot-daemon.plist ~/Library/LaunchAgents/
     3. launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.restaker.snapshot-daemon.plist
 
