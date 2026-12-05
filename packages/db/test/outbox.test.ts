@@ -6,6 +6,8 @@ import {
   markLedgerConfirmed,
   markLedgerSubmitted,
   pendingLedgerMessages,
+  requeueLedgerMessage,
+  submittedLedgerMessages,
 } from "../src/outbox.ts";
 import { ledgerOutbox } from "../src/schema.ts";
 import { createDb } from "../src/store.ts";
@@ -45,5 +47,18 @@ describe.skipIf(!ownerUrl || !appUrl)("ledger outbox (live database)", () => {
     expect(await markLedgerSubmitted(conn.db, id, "0.0.1-1796428800-000000001")).toBe(false);
     expect(await markLedgerConfirmed(conn.db, id, 7n, "ab".repeat(24))).toBe(true);
     expect((await pendingLedgerMessages(conn.db, 500)).some((r) => r.msgId === id)).toBe(false);
+  });
+
+  it("requeues an expired submission only under its exact transaction ID", async () => {
+    const id = `${PREFIX}cost:2`;
+    const tx = "0.0.1-1796428800-000000002";
+    await enqueueLedgerMessage(conn.db, id, "{}");
+    await markLedgerSubmitted(conn.db, id, tx);
+    const mine = (await submittedLedgerMessages(conn.db, 500)).filter((r) => r.msgId === id);
+    expect(mine).toEqual([{ msgId: id, payload: "{}", submittedTx: tx }]);
+    expect(await requeueLedgerMessage(conn.db, id, "0.0.1-1796428800-000000003")).toBe(false);
+    expect(await requeueLedgerMessage(conn.db, id, tx)).toBe(true);
+    expect((await pendingLedgerMessages(conn.db, 500)).some((r) => r.msgId === id)).toBe(true);
+    expect(await requeueLedgerMessage(conn.db, id, tx)).toBe(false); // already pending
   });
 });

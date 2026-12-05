@@ -63,6 +63,44 @@ export async function markLedgerConfirmed(
   return rows.length === 1;
 }
 
+export interface SubmittedRow extends OutboxRow {
+  submittedTx: string;
+}
+
+/** Submitted messages awaiting mirror confirmation. */
+export async function submittedLedgerMessages(db: Db, limit = 50): Promise<SubmittedRow[]> {
+  const rows = await db
+    .select({
+      msgId: ledgerOutbox.msgId,
+      payload: ledgerOutbox.payload,
+      submittedTx: ledgerOutbox.submittedTx,
+    })
+    .from(ledgerOutbox)
+    .where(eq(ledgerOutbox.state, "submitted"))
+    .orderBy(asc(ledgerOutbox.msgId))
+    .limit(limit);
+  return rows.map((r) => ({ ...r, submittedTx: r.submittedTx ?? "" }));
+}
+
+/**
+ * Puts a submission whose transaction can no longer reach consensus back to pending. Only moves the
+ * row if it is still submitted under that exact transaction ID; returns false otherwise.
+ */
+export async function requeueLedgerMessage(db: Db, msgId: string, submittedTx: string): Promise<boolean> {
+  const rows = await db
+    .update(ledgerOutbox)
+    .set({ state: "pending", submittedTx: null })
+    .where(
+      and(
+        eq(ledgerOutbox.msgId, msgId),
+        eq(ledgerOutbox.state, "submitted"),
+        eq(ledgerOutbox.submittedTx, submittedTx),
+      ),
+    )
+    .returning({ msgId: ledgerOutbox.msgId });
+  return rows.length === 1;
+}
+
 /** Number of messages not yet submitted (the health check alerts on a backlog). */
 export async function countPendingLedgerMessages(db: Db): Promise<number> {
   const [row] = await db.select({ n: count() }).from(ledgerOutbox).where(eq(ledgerOutbox.state, "pending"));
