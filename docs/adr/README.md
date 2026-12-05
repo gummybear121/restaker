@@ -11,3 +11,4 @@ up while building. A record is changed only by a later record that supersedes it
 | [0004](0004-data-sources-and-archive.md)  | Paid mirror primary, public fallback, own daily archive       | Accepted, Hgraph gated by V13        |
 | [0005](0005-llm-explains-only.md)         | The LLM explains; it never computes or moves money            | Accepted, pricing gated by V17       |
 | [0006](0006-kms-keys.md)                  | Keys in AWS KMS, Ed25519 default, ECDSA recipe as alternative | Accepted, gated by V11               |
+| [0007](0007-package-layout.md)            | Separate packages because the SDK versions conflict           | Accepted, gated by V12               |
