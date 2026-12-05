@@ -15,3 +15,4 @@ up while building. A record is changed only by a later record that supersedes it
 | [0008](0008-compliance-posture.md)            | Holder decides, public rule, fees wait for counsel            | Accepted, fees gated by counsel      |
 | [0009](0009-product-name.md)                  | Restaker is a working name until the name checks are done     | Open                                 |
 | [0010](0010-integer-tinybar-lossless-json.md) | Integer tinybar everywhere; lossless JSON for mirror data     | Accepted                             |
+| [0011](0011-snapshot-timing-and-t.md)         | Snapshot timing; only the published R until V10 settles T     | Accepted, T provisional (V10)        |
