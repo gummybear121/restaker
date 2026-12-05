@@ -33,6 +33,8 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@22.20.7)(vite@8.4.1(@types/node@22.20.7))
 
+  packages/core: {}
+
 packages:
 
   '@cacheable/memory@2.2.0':
