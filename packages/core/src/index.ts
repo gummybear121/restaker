@@ -10,3 +10,4 @@ export * from "./snapshot.ts";
 export * from "./account-reward.ts";
 export * from "./move-economics.ts";
 export * from "./projection.ts";
+export * from "./fee.ts";
