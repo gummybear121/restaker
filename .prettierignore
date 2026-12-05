@@ -4,3 +4,4 @@ pnpm-lock.yaml
 buildplan.md
 data/
 **/fixtures/**/*.json
+packages/db/migrations/
