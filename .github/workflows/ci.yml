@@ -11,6 +11,20 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: restaker
+          POSTGRES_USER: restaker
+          POSTGRES_PASSWORD: restaker-local-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U restaker -d restaker"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      TEST_MIGRATION_DATABASE_URL: postgres://restaker:restaker-local-only@127.0.0.1:5432/restaker
+      TEST_DATABASE_URL: postgres://restaker_app:restaker-app-local-only@127.0.0.1:5432/restaker
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,6 +35,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Same role setup as compose.yaml's init script (service containers cannot mount it)
+      - run: psql "$TEST_MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/db/sql/init/00-roles.sql
       # Section 3.7: exact versions, plan pins per package
       - run: pnpm check:pins
       - run: pnpm typecheck
