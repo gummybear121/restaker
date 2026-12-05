@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Section 3.7: exact versions, plan pins per package
+      - run: pnpm check:pins
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm format:check
+      # Unit, property and golden tests on archived real mainnet snapshots (no chain mocks)
+      - run: pnpm test
+      # Phase 1 security checks: dependency audit and secret scan
+      - run: pnpm audit --audit-level high
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
