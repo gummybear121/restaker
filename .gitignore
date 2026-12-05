@@ -11,3 +11,4 @@ coverage/
 
 # Local snapshot archive (fixtures live under packages/*/test/fixtures)
 data/
+.claude/worktrees/
