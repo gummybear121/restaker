@@ -25,6 +25,16 @@ const EnvSchema = z.object({
     .string()
     .regex(/^0\.0\.\d+$/)
     .optional(),
+  /** HCS ledger topic (task F1), once created after V11. */
+  LEDGER_TOPIC_ID: z
+    .string()
+    .regex(/^0\.0\.\d+$/)
+    .optional(),
+  /** KMS key ID or ARN of the ledger submit key (Section 3.6). */
+  KMS_LEDGER_KEY_ID: z.string().min(1).optional(),
+  AWS_REGION: z.string().default("us-east-1"),
+  /** Network the ledger writer submits to. */
+  LEDGER_NETWORK: z.enum(["mainnet", "testnet"]).default("mainnet"),
 });
 
 export interface AgentConfig {
@@ -33,6 +43,12 @@ export interface AgentConfig {
   logLevel: string;
   databaseUrl: string | undefined;
   agentAccountId: string | undefined;
+  ledger: {
+    topicId: string | undefined;
+    kmsKeyId: string | undefined;
+    awsRegion: string;
+    network: "mainnet" | "testnet";
+  };
 }
 
 /** The workspace root (the directory holding pnpm-workspace.yaml) at or above `from`, else `from`. */
@@ -59,5 +75,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     logLevel: e.LOG_LEVEL,
     databaseUrl: e.DATABASE_URL,
     agentAccountId: e.AGENT_ACCOUNT_ID,
+    ledger: {
+      topicId: e.LEDGER_TOPIC_ID,
+      kmsKeyId: e.KMS_LEDGER_KEY_ID,
+      awsRegion: e.AWS_REGION,
+      network: e.LEDGER_NETWORK,
+    },
   };
 }

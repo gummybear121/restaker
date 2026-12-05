@@ -4,17 +4,29 @@ import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { periodOf } from "@restaker/core";
 import { createDb } from "@restaker/db";
-import { awsKms, Mirror, runV11 } from "@restaker/hedera";
+import {
+  awsKms,
+  confirmLedgerMessage,
+  kmsSigner,
+  Mirror,
+  publicMirror,
+  runV11,
+  sdkSender,
+} from "@restaker/hedera";
 import { FileArchive } from "./archive/file-archive.ts";
 import { loadConfig } from "./config.ts";
 import { runDaemon } from "./daemon.ts";
 import { formatCheck, runCheck } from "./jobs/check.ts";
 import { importArchive } from "./jobs/db-import.ts";
 import { runHealth } from "./jobs/health.ts";
+import { dbOutbox, runLedgerWriter } from "./jobs/ledger-writer.ts";
 import { buildReport, formatReport } from "./jobs/report.ts";
 import { runSnapshotJob } from "./jobs/snapshot.ts";
 import { createLogger, type Logger } from "./log.ts";
 import { runRamp } from "./verification/mirror-ramp.ts";
+
+/** Node account the ledger writer submits through; a failed send is re-signed after expiry. */
+const LEDGER_SUBMIT_NODE = "0.0.3";
 
 const USAGE = `restaker-agent <command>
 
@@ -28,6 +40,8 @@ const USAGE = `restaker-agent <command>
                                              {i} in --path becomes a counter, so each request misses the CDN cache
   db-import                                  copy every archived period into Postgres (DATABASE_URL)
   health                                     period, archive, mirror lag, outbox and agent balance checks
+  ledger-write                               one HCS ledger outbox pass: confirm submitted, then sign (KMS) and send pending.
+                                             Needs DATABASE_URL, AGENT_ACCOUNT_ID, LEDGER_TOPIC_ID, KMS_LEDGER_KEY_ID
   v11 [--ed25519-key ID] [--ecdsa-key ID] [--region R] [--out FILE]
                                              V11 on testnet: KMS signatures accepted by Hedera, with the negative control.
                                              Needs AWS credentials, TESTNET_FUNDER_ID and TESTNET_FUNDER_KEY (DER, testnet only)
@@ -93,6 +107,41 @@ export async function main(argv: string[]): Promise<number> {
         report.rateChecks.some((c) => !c.ok && c.exact) ||
         report.golden.some((g) => g.mismatches.length > 0);
       return failed ? 1 : 0;
+    }
+    case "ledger-write": {
+      const { databaseUrl, agentAccountId, ledger } = config;
+      if (!databaseUrl || !agentAccountId || !ledger.topicId || !ledger.kmsKeyId) {
+        process.stderr.write(
+          "ledger-write needs DATABASE_URL, AGENT_ACCOUNT_ID, LEDGER_TOPIC_ID and KMS_LEDGER_KEY_ID\n",
+        );
+        return 64;
+      }
+      const topicId = ledger.topicId;
+      const mirror =
+        ledger.network === "mainnet"
+          ? buildMirror(log, config.mirrorSources)
+          : new Mirror([publicMirror("testnet")]);
+      const conn = createDb(databaseUrl);
+      const sender = sdkSender(ledger.network);
+      try {
+        const report = await runLedgerWriter({
+          outbox: dbOutbox(conn.db),
+          topicId,
+          payer: agentAccountId,
+          submitNodeAccountId: LEDGER_SUBMIT_NODE,
+          signer: await kmsSigner(awsKms(ledger.awsRegion), ledger.kmsKeyId),
+          send: (bytes) => sender.send(bytes),
+          confirm: (tx, payload) => confirmLedgerMessage(mirror, tx, topicId, payload),
+        });
+        log[report.problems.length > 0 ? "error" : "info"](
+          { ...report, network: ledger.network, topicId },
+          "ledger writer pass",
+        );
+        return report.problems.length > 0 ? 1 : 0;
+      } finally {
+        sender.close();
+        await conn.close();
+      }
     }
     case "v11": {
       const { values } = parseArgs({
