@@ -32,6 +32,8 @@ const EnvSchema = z.object({
     .optional(),
   /** KMS key ID or ARN of the ledger submit key (Section 3.6). */
   KMS_LEDGER_KEY_ID: z.string().min(1).optional(),
+  /** KMS key ID or ARN of the agent's operator key (Section 3.6). */
+  KMS_OPERATOR_KEY_ID: z.string().min(1).optional(),
   AWS_REGION: z.string().default("us-east-1"),
   /** Network the ledger writer submits to. */
   LEDGER_NETWORK: z.enum(["mainnet", "testnet"]).default("mainnet"),
@@ -46,6 +48,7 @@ export interface AgentConfig {
   ledger: {
     topicId: string | undefined;
     kmsKeyId: string | undefined;
+    kmsOperatorKeyId: string | undefined;
     awsRegion: string;
     network: "mainnet" | "testnet";
   };
@@ -78,6 +81,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     ledger: {
       topicId: e.LEDGER_TOPIC_ID,
       kmsKeyId: e.KMS_LEDGER_KEY_ID,
+      kmsOperatorKeyId: e.KMS_OPERATOR_KEY_ID,
       awsRegion: e.AWS_REGION,
       network: e.LEDGER_NETWORK,
     },

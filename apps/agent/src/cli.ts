@@ -6,12 +6,16 @@ import { periodOf } from "@restaker/core";
 import { createDb } from "@restaker/db";
 import {
   awsKms,
+  checkLedgerTopic,
   confirmLedgerMessage,
+  createLedgerTopic,
+  LEDGER_TOPIC_MEMO,
   kmsSigner,
   Mirror,
   publicMirror,
   runV11,
   sdkSender,
+  setAgentKeyList,
 } from "@restaker/hedera";
 import { FileArchive } from "./archive/file-archive.ts";
 import { loadConfig } from "./config.ts";
@@ -42,6 +46,9 @@ const USAGE = `restaker-agent <command>
   health                                     period, archive, mirror lag, outbox and agent balance checks
   ledger-write                               one HCS ledger outbox pass: confirm submitted, then sign (KMS) and send pending.
                                              Needs DATABASE_URL, AGENT_ACCOUNT_ID, LEDGER_TOPIC_ID, KMS_LEDGER_KEY_ID
+  bootstrap topic|keylist|check-topic [--recovery-key DER] [--execute]
+                                             One-time, after V11: create the ledger topic (no admin key), set the agent key
+                                             to 1-of-2 {KMS, recovery}, or check the topic on the mirror. Dry run unless --execute
   v11 [--ed25519-key ID] [--ecdsa-key ID] [--region R] [--out FILE]
                                              V11 on testnet: KMS signatures accepted by Hedera, with the negative control.
                                              Needs AWS credentials, TESTNET_FUNDER_ID and TESTNET_FUNDER_KEY (DER, testnet only)
@@ -141,6 +148,69 @@ export async function main(argv: string[]): Promise<number> {
       } finally {
         sender.close();
         await conn.close();
+      }
+    }
+    case "bootstrap": {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: { "recovery-key": { type: "string" }, execute: { type: "boolean", default: false } },
+      });
+      const step = positionals[0];
+      const { agentAccountId, ledger } = config;
+      if (!agentAccountId || !ledger.kmsOperatorKeyId || !ledger.kmsKeyId) {
+        process.stderr.write("bootstrap needs AGENT_ACCOUNT_ID, KMS_OPERATOR_KEY_ID and KMS_LEDGER_KEY_ID\n");
+        return 64;
+      }
+      const kms = awsKms(ledger.awsRegion);
+      const operator = await kmsSigner(kms, ledger.kmsOperatorKeyId);
+      const ledgerKey = await kmsSigner(kms, ledger.kmsKeyId);
+      const spec = { network: ledger.network, accountId: agentAccountId, operator };
+      const plan = { network: ledger.network, account: agentAccountId, operatorKey: operator.publicKey };
+      switch (step) {
+        case "topic": {
+          log.info(
+            { ...plan, submitKey: ledgerKey.publicKey, adminKey: null, memo: LEDGER_TOPIC_MEMO },
+            "ledger topic",
+          );
+          if (!values.execute) return 0;
+          const r = await createLedgerTopic(spec, ledgerKey.publicKey);
+          log.info(r, "ledger topic created: set LEDGER_TOPIC_ID, then run bootstrap check-topic");
+          return r.status === "SUCCESS" ? 0 : 1;
+        }
+        case "keylist": {
+          const recovery = values["recovery-key"];
+          if (!recovery) {
+            process.stderr.write(
+              "keylist needs --recovery-key <DER public key of the offline recovery key>\n",
+            );
+            return 64;
+          }
+          log.info(
+            { ...plan, newKey: { threshold: 1, keys: [operator.publicKey, recovery] } },
+            "agent key list",
+          );
+          if (!values.execute) return 0;
+          const r = await setAgentKeyList(spec, recovery);
+          log.info(r, "agent key updated");
+          return r.status === "SUCCESS" ? 0 : 1;
+        }
+        case "check-topic": {
+          if (!ledger.topicId) {
+            process.stderr.write("check-topic needs LEDGER_TOPIC_ID\n");
+            return 64;
+          }
+          const mirror =
+            ledger.network === "mainnet"
+              ? buildMirror(log, config.mirrorSources)
+              : new Mirror([publicMirror("testnet")]);
+          const r = await checkLedgerTopic(mirror, ledger.topicId, ledgerKey.publicKey);
+          log[r.ok ? "info" : "fatal"]({ topicId: ledger.topicId, ...r }, "ledger topic check");
+          return r.ok ? 0 : 1;
+        }
+        default:
+          process.stderr.write("bootstrap topic | keylist | check-topic\n");
+          return 64;
       }
     }
     case "v11": {
