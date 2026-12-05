@@ -5,18 +5,23 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 
 const PKG = join(import.meta.dirname, "..");
+/** Arbitrary constant key for pg_advisory_lock ("restaker" in ASCII, truncated to int4 range). */
+const MIGRATION_LOCK = 0x72657374;
 
 /**
  * Applies pending migrations as the owner role, then re-applies grants.sql so the application role
  * can use new tables but can never UPDATE, DELETE or TRUNCATE audit_log.
  */
 export async function migrateDatabase(ownerUrl: string): Promise<void> {
-  const pool = new pg.Pool({ connectionString: ownerUrl, max: 1 });
+  const client = new pg.Client({ connectionString: ownerUrl });
+  await client.connect();
   try {
-    await migrate(drizzle(pool), { migrationsFolder: join(PKG, "migrations") });
-    await pool.query(readFileSync(join(PKG, "sql", "grants.sql"), "utf8"));
+    // Concurrent runs (several deploys, parallel test files) queue here instead of racing.
+    await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK]);
+    await migrate(drizzle(client), { migrationsFolder: join(PKG, "migrations") });
+    await client.query(readFileSync(join(PKG, "sql", "grants.sql"), "utf8"));
   } finally {
-    await pool.end();
+    await client.end(); // ends the session, which releases the advisory lock
   }
 }
 
