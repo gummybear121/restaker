@@ -51,4 +51,8 @@ Implementation choices the plan left open:
 - Ties are broken by account ID, then client ID, so the output does not depend on input order.
 - With less than 14 periods of archive, `exclusionsFromHistory` excludes every node (fail closed). The
   NODEUPDATE/NODEDELETE and "leaving" filters come from the node-event watcher (Phase 2 task I).
-- Not yet wired: the back-test harness (task B2) and publishing the limits in an `algo` message.
+- The back-test harness is `backtest.ts` (`backtestWfV1`, task B2). It measures uplift against staying put
+  (forfeited days netted), buffer breaches, reversed moves and the network's over-cap stake. Tuning β, δ and
+  G_min waits for real history: one day is archived so far, and the 365-day back-fill (Phase 1 task D4) does
+  not exist yet. The tuning result gets its own ADR.
+- Not yet wired: publishing the limits in an `algo` message.
