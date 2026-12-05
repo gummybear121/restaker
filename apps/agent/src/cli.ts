@@ -173,7 +173,12 @@ export async function main(argv: string[]): Promise<number> {
         { archive: config.archiveDir, sources: config.mirrorSources.map((s) => s.name) },
         "daemon start",
       );
-      await runDaemon({ mirror: buildMirror(log, config.mirrorSources), archive }, log);
+      // The pool stays open for the daemon's lifetime; it is optional until the database is deployed.
+      const conn = config.databaseUrl ? createDb(config.databaseUrl) : undefined;
+      await runDaemon(
+        { mirror: buildMirror(log, config.mirrorSources), archive, ...(conn ? { db: conn.db } : {}) },
+        log,
+      );
       return 0;
     }
     default:

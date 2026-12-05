@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createDb } from "@restaker/db";
 import { Mirror, nodeStakeUpdatePath } from "@restaker/hedera";
 import {
   periodRoutes,
@@ -93,6 +94,21 @@ describe("runDaemon", () => {
       maxDays: 0,
     });
     expect(d.archive.periods()).toEqual([20792]);
+  });
+
+  it("keeps running and keeps the archive when the database copy fails", async () => {
+    const conn = createDb("postgres://nobody:none@127.0.0.1:9/none");
+    try {
+      const d = { ...deps(), db: conn.db };
+      await runDaemon(d, log, {
+        now: () => new Date("2026-12-05T14:30:00Z"),
+        sleep: async () => undefined,
+        maxDays: 0,
+      });
+      expect(d.archive.periods()).toEqual([20792]);
+    } finally {
+      await conn.close();
+    }
   });
 });
 

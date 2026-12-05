@@ -72,27 +72,27 @@ export interface ImportResult {
 }
 
 /**
- * Copies every archived period into Postgres and queues its `snapshot` ledger message. Idempotent:
- * the message timestamp is the archive's detection time, so a re-run queues the identical payload.
+ * Copies one archived period into Postgres and queues its `snapshot` ledger message. Idempotent: the
+ * message timestamp is the archive's detection time, so a re-run queues the identical payload.
  * A conflict is reported, never overwritten.
  */
+export async function importPeriod(archive: FileArchive, db: Db, period: number): Promise<ImportResult> {
+  const record = periodRecord(archive, period);
+  const result = await storePeriod(db, record);
+  if (result === "conflict") return { period, result, ledger: "skipped" };
+  const stakeSource = archive.manifest(period).files.find((f) => f.file === "network-stake.json")?.source;
+  const msg = snapshotLedgerMessage(
+    loadArchivedSnapshot(archive, period),
+    record.digest,
+    stakeSource ?? "unknown",
+    record.detectedAt,
+  );
+  return { period, result, ledger: await enqueueLedgerMessage(db, msg.id, encodeLedgerMessage(msg)) };
+}
+
+/** importPeriod over the whole archive, oldest first. */
 export async function importArchive(archive: FileArchive, db: Db): Promise<ImportResult[]> {
   const out: ImportResult[] = [];
-  for (const period of archive.periods()) {
-    const record = periodRecord(archive, period);
-    const result = await storePeriod(db, record);
-    let ledger: ImportResult["ledger"] = "skipped";
-    if (result !== "conflict") {
-      const stakeSource = archive.manifest(period).files.find((f) => f.file === "network-stake.json")?.source;
-      const msg = snapshotLedgerMessage(
-        loadArchivedSnapshot(archive, period),
-        record.digest,
-        stakeSource ?? "unknown",
-        record.detectedAt,
-      );
-      ledger = await enqueueLedgerMessage(db, msg.id, encodeLedgerMessage(msg));
-    }
-    out.push({ period, result, ledger });
-  }
+  for (const period of archive.periods()) out.push(await importPeriod(archive, db, period));
   return out;
 }

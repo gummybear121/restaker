@@ -1,5 +1,7 @@
 import { periodOf, periodStartSeconds } from "@restaker/core";
+import type { Db } from "@restaker/db";
 import { defaultSleep, PeriodNotDetectedError } from "@restaker/hedera";
+import { importPeriod } from "./jobs/db-import.ts";
 import type { Logger } from "./log.ts";
 import type { SnapshotJobDeps, SnapshotSummary } from "./jobs/snapshot.ts";
 import { PeriodNotOpenError, runSnapshotJob } from "./jobs/snapshot.ts";
@@ -96,7 +98,27 @@ export async function takeReserve(
   }
 }
 
-export async function runDaemon(deps: SnapshotJobDeps, log: Logger, opts: DaemonOptions = {}): Promise<void> {
+export interface DaemonDeps extends SnapshotJobDeps {
+  /** When set, each captured period is copied into Postgres and its ledger message queued. */
+  db?: Db;
+}
+
+/** Copies a captured period into Postgres. Never throws: the file archive stays the source of truth. */
+export async function syncPeriodToDb(deps: DaemonDeps, log: Logger, period: number): Promise<void> {
+  if (!deps.db) return;
+  try {
+    const r = await importPeriod(deps.archive, deps.db, period);
+    const bad = r.result === "conflict" || r.ledger === "conflict";
+    log[bad ? "error" : "info"](
+      r,
+      bad ? "database copy conflicts with the archive" : "period copied to database",
+    );
+  } catch (err) {
+    log.error({ period, err: String(err) }, "database copy failed; run db-import later");
+  }
+}
+
+export async function runDaemon(deps: DaemonDeps, log: Logger, opts: DaemonOptions = {}): Promise<void> {
   const sleep = opts.sleep ?? defaultSleep;
   const now = opts.now ?? (() => new Date());
 
@@ -109,6 +131,7 @@ export async function runDaemon(deps: SnapshotJobDeps, log: Logger, opts: Daemon
     log.info({ summary }, "snapshot archived");
     opts.onSnapshot?.(summary);
   }
+  await syncPeriodToDb(deps, log, today);
   await takeReserve(deps, log, today, opts);
 
   for (let day = 0; opts.maxDays === undefined || day < opts.maxDays; day++) {
@@ -119,6 +142,7 @@ export async function runDaemon(deps: SnapshotJobDeps, log: Logger, opts: Daemon
     const summary = await captureDay(deps, log, period, opts);
     log.info({ summary }, "snapshot archived");
     opts.onSnapshot?.(summary);
+    await syncPeriodToDb(deps, log, period);
     await takeReserve(deps, log, period, opts);
   }
 }
