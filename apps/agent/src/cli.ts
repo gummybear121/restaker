@@ -2,8 +2,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
-import { periodOf } from "@restaker/core";
-import { createDb } from "@restaker/db";
+import { capitalLedgerMessage, encodeLedgerMessage, periodOf } from "@restaker/core";
+import { createDb, enqueueLedgerMessage } from "@restaker/db";
 import {
   awsKms,
   checkLedgerTopic,
@@ -46,6 +46,8 @@ const USAGE = `restaker-agent <command>
   health                                     period, archive, mirror lag, outbox and agent balance checks
   ledger-write                               one HCS ledger outbox pass: confirm submitted, then sign (KMS) and send pending.
                                              Needs DATABASE_URL, AGENT_ACCOUNT_ID, LEDGER_TOPIC_ID, KMS_LEDGER_KEY_ID
+  ledger-capital <tinybar> <from 0.0.x> <tx id> [note]
+                                             queue a capital ledger message for builder funding (kept out of revenue)
   bootstrap topic|keylist|check-topic [--recovery-key DER] [--execute]
                                              One-time, after V11: create the ledger topic (no admin key), set the agent key
                                              to 1-of-2 {KMS, recovery}, or check the topic on the mirror. Dry run unless --execute
@@ -147,6 +149,32 @@ export async function main(argv: string[]): Promise<number> {
         return report.problems.length > 0 ? 1 : 0;
       } finally {
         sender.close();
+        await conn.close();
+      }
+    }
+    case "ledger-capital": {
+      const [amount, from, tx, ...note] = rest;
+      if (!config.databaseUrl || !amount || !/^\d+$/.test(amount) || !from || !tx) {
+        process.stderr.write(
+          "usage: ledger-capital <tinybar> <from 0.0.x> <tx id 0.0.x-s-n> [note] (needs DATABASE_URL)\n",
+        );
+        return 64;
+      }
+      const at = new Date();
+      const msg = capitalLedgerMessage(
+        BigInt(amount),
+        from,
+        tx,
+        note.join(" "),
+        periodOf(at.getTime() / 1000),
+        at,
+      );
+      const conn = createDb(config.databaseUrl);
+      try {
+        const r = await enqueueLedgerMessage(conn.db, msg.id, encodeLedgerMessage(msg));
+        log[r === "conflict" ? "error" : "info"]({ id: msg.id, result: r }, "capital message");
+        return r === "conflict" ? 2 : 0;
+      } finally {
         await conn.close();
       }
     }
