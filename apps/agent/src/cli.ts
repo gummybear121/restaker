@@ -6,6 +6,7 @@ import { FileArchive } from "./archive/file-archive.ts";
 import { loadConfig } from "./config.ts";
 import { runDaemon } from "./daemon.ts";
 import { formatCheck, runCheck } from "./jobs/check.ts";
+import { buildReport, formatReport } from "./jobs/report.ts";
 import { runSnapshotJob } from "./jobs/snapshot.ts";
 import { createLogger, type Logger } from "./log.ts";
 
@@ -15,6 +16,7 @@ const USAGE = `restaker-agent <command>
   verify                                     re-hash every archived period and list gaps
   daemon                                     capture today if missing, then every day at 00:00:20 UTC
   check <0.0.x>                              read-only check of one account against today's snapshot
+  report                                     R self-check, golden node rates and V10 over the archive
 `;
 
 function buildMirror(log: Logger, sources: ReturnType<typeof loadConfig>["mirrorSources"]): Mirror {
@@ -68,6 +70,15 @@ export async function main(argv: string[]): Promise<number> {
       }
       process.stdout.write(`${formatCheck(await runCheck(buildMirror(log, config.mirrorSources), id))}\n`);
       return 0;
+    }
+    case "report": {
+      const report = buildReport(archive);
+      process.stdout.write(`${formatReport(report)}\n`);
+      const failed =
+        report.integrityProblems.length > 0 ||
+        report.rateChecks.some((c) => !c.ok && c.exact) ||
+        report.golden.some((g) => g.mismatches.length > 0);
+      return failed ? 1 : 0;
     }
     case "daemon": {
       log.info(
