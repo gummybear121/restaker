@@ -18,6 +18,16 @@ export const PUBLIC_MAINNET_MIRROR: MirrorSource = {
   baseUrl: "https://mainnet-public.mirrornode.hedera.com",
 };
 
+/** Free public testnet mirror (no SLA). Used by apps/api while moves run on testnet (V1, V12). */
+export const PUBLIC_TESTNET_MIRROR: MirrorSource = {
+  name: "public-testnet",
+  baseUrl: "https://testnet.mirrornode.hedera.com",
+};
+
+export function publicMirror(network: "mainnet" | "testnet"): MirrorSource {
+  return network === "mainnet" ? PUBLIC_MAINNET_MIRROR : PUBLIC_TESTNET_MIRROR;
+}
+
 export interface MirrorResponse {
   source: string;
   url: string;

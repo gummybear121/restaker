@@ -1,0 +1,11 @@
+{
+  "source": "public-testnet",
+  "files": [
+    {
+      "file": "network-nodes-1.json",
+      "url": "https://testnet.mirrornode.hedera.com/api/v1/network/nodes?limit=25",
+      "fetchedAt": "2026-12-05T18:15:55.494Z",
+      "sha256": "543ef677841876a4cf11d2c1a0e7c433c06c28f6fe2ac723986334c1125ae5bf"
+    }
+  ]
+}

@@ -14,3 +14,5 @@ export * from "./fee.ts";
 export * from "./checker.ts";
 export * from "./self-check.ts";
 export * from "./ledger/messages.ts";
+export * from "./base64.ts";
+export * from "./stake-move.ts";

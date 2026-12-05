@@ -2,3 +2,27 @@ packages:
   - "apps/*"
   - "packages/*"
   - "tools/*"
+
+# Documented overrides (V12, docs/verification/V12.md). Each one replaces a transitive version that a pinned
+# package fixes exactly. Keep this list short, scoped to the exact offending version, and explain every entry.
+# Re-check every entry whenever a pin in Section 3.7 changes, and delete it once upstream ships the fix.
+overrides:
+  # Peer range. @walletconnect/modal 2.7.0 (a peer of @hashgraph/hedera-wallet-connect 2.1.3) pulls valtio 1.11.2,
+  # which pins use-sync-external-store 1.2.0, whose peer range stops at React 18. apps/web runs React 19.3.1.
+  # 1.7.0 is the same shim with React 19 in its peer range.
+  "valtio@1.11.2>use-sync-external-store": "1.7.0"
+  # Audit (1 critical, 5 high, 5 moderate). @hiero-ledger/sdk 2.79.0 and @hiero-ledger/proto 2.25.0 (apps/web only)
+  # pin protobufjs 7.5.4 exactly. 7.6.6 is the patched 7.x line. The web test proves the 2.79.0 rebuild is still
+  # byte-identical to the API's bytes with it.
+  "protobufjs@7.5.4": "7.6.6"
+  # Audit (3 high, 1 low). @hiero-ledger/sdk 2.79.0 pins @grpc/grpc-js 1.12.6. 1.13.6 is what SDK 2.90.1 already
+  # uses. The browser never opens gRPC: the wallet submits the transaction.
+  "@grpc/grpc-js@1.12.6": "1.13.6"
+  # Audit (2 high, 1 moderate). ethers 6.16.0 (inside @hiero-ledger/sdk 2.90.1) and 6.17.0 (apps/web) pin
+  # ws 8.17.1 and 8.21.0. 8.23.0 is the first patched release; 8.23.1 is the version viem already brings, so one
+  # ws serves every path (isows takes it as a peer).
+  "ws@>=8.0.0 <8.23.0": "8.23.1"
+  # Audit (1 high, GHSA-mrhx-c7xc-m3w5, no 3.x fix). @reown/appkit-wallet 1.8.24 pins zod 3.22.4 for the
+  # embedded-wallet frame schemas, which the native Hedera flow does not use. Every zod call they make exists in
+  # zod 4; 4.6.7 is the workspace pin.
+  "@reown/appkit-wallet>zod": "4.6.7"

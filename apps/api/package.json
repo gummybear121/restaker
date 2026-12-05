@@ -1,0 +1,22 @@
+{
+  "name": "@restaker/api",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Restaker HTTP API: builds unsigned stake-move bytes on demand (SDK 2.90.1 via @restaker/hedera)",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "record:move-fixture": "tsx test/record-move-fixture.ts"
+  },
+  "dependencies": {
+    "@restaker/core": "workspace:*",
+    "@restaker/hedera": "workspace:*",
+    "fastify": "5.12.8",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "tsx": "4.23.15"
+  }
+}

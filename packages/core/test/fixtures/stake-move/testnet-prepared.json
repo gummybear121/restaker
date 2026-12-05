@@ -1,0 +1,105 @@
+{
+  "description": "V12 stake move. `prepared` is the POST /v1/moves/prepare response (SDK 2.90.1) at `recordedAt` against the recorded testnet node list. `hostileBytes` is the same move plus one hook creation (SDK 2.90.1), which SDK 2.79.0 cannot see. `vectors` are edge-case params with their SDK 2.90.1 bytes. The holder is an example ID; these bytes are expired and unsigned.",
+  "recordedAt": "2026-12-05T18:15:54.911Z",
+  "request": {
+    "network": "testnet",
+    "holder": "0.0.1234",
+    "targetNodeId": 3
+  },
+  "prepared": {
+    "network": "testnet",
+    "params": {
+      "holder": "0.0.1234",
+      "targetNodeId": 3,
+      "submitNodeAccountId": "0.0.6",
+      "validStart": {
+        "seconds": 1796494544,
+        "nanos": 911000000
+      },
+      "validDurationSeconds": 180,
+      "maxFeeTinybar": "10000000",
+      "memo": "restaker:move:v1"
+    },
+    "bytes": "CkUqQwo/ChMKDAjQqdHYBhDAg7OyAxIDGNIJEgIYBhiAreIEIgMItAEyEHJlc3Rha2VyOm1vdmU6djF6CBIDGNIJiAEDEgA=",
+    "transactionId": "0.0.1234@1796494544.911000000",
+    "expiresAt": "2026-12-05T18:18:44.911Z"
+  },
+  "hostileBytes": "ClMqUQpNChMKDAjQqdHYBhDAg7OyAxIDGNIJEgIYBhiAreIEIgMItAEyEHJlc3Rha2VyOm1vdmU6djF6FhIDGNIJiAEDogELEAEaBwoFCgMY5wcSAA==",
+  "vectors": [
+    {
+      "params": {
+        "holder": "0.0.1234",
+        "targetNodeId": 0,
+        "submitNodeAccountId": "0.0.3",
+        "validStart": {
+          "seconds": 1796494544,
+          "nanos": 0
+        },
+        "validDurationSeconds": 180,
+        "maxFeeTinybar": "10000000",
+        "memo": "restaker:move:v1"
+      },
+      "bytes": "Cj8qPQo5Cg0KBgjQqdHYBhIDGNIJEgIYAxiAreIEIgMItAEyEHJlc3Rha2VyOm1vdmU6djF6CBIDGNIJiAEAEgA="
+    },
+    {
+      "params": {
+        "holder": "0.0.1234",
+        "targetNodeId": 3,
+        "submitNodeAccountId": "0.0.6",
+        "validStart": {
+          "seconds": 1796494544,
+          "nanos": 999999999
+        },
+        "validDurationSeconds": 180,
+        "maxFeeTinybar": "10000000",
+        "memo": "restaker:move:v1"
+      },
+      "bytes": "CkUqQwo/ChMKDAjQqdHYBhD/k+vcAxIDGNIJEgIYBhiAreIEIgMItAEyEHJlc3Rha2VyOm1vdmU6djF6CBIDGNIJiAEDEgA="
+    },
+    {
+      "params": {
+        "holder": "0.0.987654321",
+        "targetNodeId": 31,
+        "submitNodeAccountId": "0.0.34",
+        "validStart": {
+          "seconds": 1796494544,
+          "nanos": 911000000
+        },
+        "validDurationSeconds": 180,
+        "maxFeeTinybar": "10000000",
+        "memo": "restaker:move:v1"
+      },
+      "bytes": "CksqSQpFChYKDAjQqdHYBhDAg7OyAxIGGLHR+dYDEgIYIhiAreIEIgMItAEyEHJlc3Rha2VyOm1vdmU6djF6CxIGGLHR+dYDiAEfEgA="
+    },
+    {
+      "params": {
+        "holder": "1.2.345",
+        "targetNodeId": 3,
+        "submitNodeAccountId": "1.2.4",
+        "validStart": {
+          "seconds": 1796494544,
+          "nanos": 911000000
+        },
+        "validDurationSeconds": 180,
+        "maxFeeTinybar": "10000000",
+        "memo": "restaker:move:v1"
+      },
+      "bytes": "ClEqTwpLChcKDAjQqdHYBhDAg7OyAxIHCAEQAhjZAhIGCAEQAhgEGICt4gQiAwi0ATIQcmVzdGFrZXI6bW92ZTp2MXoMEgcIARACGNkCiAEDEgA="
+    },
+    {
+      "params": {
+        "holder": "0.0.1234",
+        "targetNodeId": 3,
+        "submitNodeAccountId": "0.0.6",
+        "validStart": {
+          "seconds": 1796494544,
+          "nanos": 911000000
+        },
+        "validDurationSeconds": 180,
+        "maxFeeTinybar": "1",
+        "memo": "restaker:move:v1"
+      },
+      "bytes": "CkIqQAo8ChMKDAjQqdHYBhDAg7OyAxIDGNIJEgIYBhgBIgMItAEyEHJlc3Rha2VyOm1vdmU6djF6CBIDGNIJiAEDEgA="
+    }
+  ]
+}
