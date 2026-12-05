@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS user agent that runs `agent health` every 10 minutes (build plan Section 4.5) and shows a
+  notification when a check alerts: missed period, archive gaps or bad hashes, stale mirror, outbox
+  backlog, KMS unreachable, low agent balance. Not installed automatically. To install:
+
+    0. Same REPO_DIR rule as com.restaker.snapshot-daemon.plist: outside ~/Documents, ~/Desktop
+       and ~/Downloads (for example ~/.restaker/app).
+    1. Replace REPO_DIR and HOME_DIR below with absolute paths, and put the directory of your node
+       binary first in PATH. Add DATABASE_URL, AGENT_ACCOUNT_ID and the KMS key IDs once they exist;
+       unset checks report "skipped", not an alert.
+    2. cp ops/launchd/com.restaker.health.plist ~/Library/LaunchAgents/
+    3. launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.restaker.health.plist
+
+  Log: HOME_DIR/.restaker/health.log.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.restaker.health</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>REPO_DIR/ops/launchd/health-notify.sh</string>
+    <string>REPO_DIR</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>RESTAKER_ARCHIVE_DIR</key>
+    <string>HOME_DIR/.restaker/archive</string>
+    <key>PATH</key>
+    <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>600</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>HOME_DIR/.restaker/health.log</string>
+  <key>StandardErrorPath</key>
+  <string>HOME_DIR/.restaker/health.log</string>
+</dict>
+</plist>
