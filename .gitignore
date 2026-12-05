@@ -8,3 +8,6 @@ node_modules/
 dist/
 .next/
 coverage/
+
+# Local snapshot archive (fixtures live under packages/*/test/fixtures)
+data/
