@@ -1,0 +1,8 @@
+# Architecture decision records
+
+One record per decision in build plan Section 3 (Phase 1 task A2), plus decisions and findings that came
+up while building. A record is changed only by a later record that supersedes it.
+
+| ADR                                     | Decision                                                     | Status                      |
+| --------------------------------------- | ------------------------------------------------------------ | --------------------------- |
+| [0001](0001-holder-signs-every-move.md) | The holder signs every move; direct wallet signature default | Accepted, gated by V1/V3/V5 |
