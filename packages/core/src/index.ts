@@ -1,2 +1,9 @@
 // @restaker/core: deterministic, I/O-free building blocks (build plan Sections 3.7 and 4.1).
-export {};
+export * from "./units.ts";
+export * from "./config.ts";
+export * from "./decimal.ts";
+export * from "./network-rate.ts";
+export * from "./node-rate.ts";
+export * from "./mirror/json.ts";
+export * from "./mirror/schemas.ts";
+export * from "./snapshot.ts";
