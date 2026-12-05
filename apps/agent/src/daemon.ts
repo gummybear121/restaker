@@ -62,7 +62,11 @@ export async function runDaemon(deps: SnapshotJobDeps, log: Logger, opts: Daemon
   const today = periodOf(now().getTime() / 1000);
   if (!deps.archive.has(today)) {
     log.info({ period: today }, "today is not archived yet; capturing now");
-    opts.onSnapshot?.(await captureDay(deps, log, today, opts));
+    // Not `opts.onSnapshot?.(await captureDay(...))`: an optional call skips evaluating its
+    // arguments when the callee is undefined, which silently skipped the capture.
+    const summary = await captureDay(deps, log, today, opts);
+    log.info({ summary }, "snapshot archived");
+    opts.onSnapshot?.(summary);
   }
 
   for (let day = 0; opts.maxDays === undefined || day < opts.maxDays; day++) {

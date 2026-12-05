@@ -84,4 +84,14 @@ describe("runDaemon", () => {
     });
     expect(seen).toEqual([20792]);
   });
+
+  it("captures today on start even without an onSnapshot callback (as the CLI runs it)", async () => {
+    const d = deps();
+    await runDaemon(d, log, {
+      now: () => new Date("2026-12-05T14:30:00Z"),
+      sleep: async () => undefined,
+      maxDays: 0,
+    });
+    expect(d.archive.periods()).toEqual([20792]);
+  });
 });
