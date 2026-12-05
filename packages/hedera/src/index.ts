@@ -14,3 +14,4 @@ export * from "./kms/aws-kms.ts";
 export * from "./kms/v11.ts";
 export * from "./tx/send.ts";
 export * from "./ledger-topic.ts";
+export * from "./kms/bootstrap.ts";
