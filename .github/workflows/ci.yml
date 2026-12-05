@@ -44,6 +44,10 @@ jobs:
       - run: pnpm format:check
       # Unit, property and golden tests on archived real mainnet snapshots (no chain mocks)
       - run: pnpm test
+      # V12: the web app builds with SDK 2.79.0 next to the server's 2.90.1
+      - run: pnpm --filter @restaker/web build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
       # Phase 1 security checks: dependency audit and secret scan
       - run: pnpm audit --audit-level high
       - name: Secret scan
