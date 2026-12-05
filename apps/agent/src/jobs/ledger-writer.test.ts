@@ -1,5 +1,5 @@
 import { PrivateKey } from "@hiero-ledger/sdk";
-import type { OutboxRow, SubmittedRow } from "@restaker/db";
+import type { HcsFee, OutboxRow, SubmittedRow } from "@restaker/db";
 import { inspectLedgerMessage, type LedgerConfirmation } from "@restaker/hedera";
 import { describe, expect, it } from "vitest";
 import { EXPIRY_GRACE_S, runLedgerWriter, VALID_DURATION_S, type OutboxStore } from "./ledger-writer.ts";
@@ -9,6 +9,7 @@ const LINE = '{"p":"restaker","v":1,"id":"snapshot:20792","pd":20792}';
 /** The outbox state machine of packages/db/src/outbox.ts, in memory (that file has live DB tests). */
 function memoryOutbox(rows: OutboxRow[], race = false) {
   const state = new Map(rows.map((r) => [r.msgId, { ...r, state: "pending", tx: "", seq: 0n }]));
+  const fees: HcsFee[] = [];
   const store: OutboxStore = {
     pending: async () => [...state.values()].filter((r) => r.state === "pending"),
     submitted: async () =>
@@ -21,10 +22,11 @@ function memoryOutbox(rows: OutboxRow[], race = false) {
       Object.assign(r, { state: "submitted", tx });
       return true;
     },
-    markConfirmed: async (id, seq) => {
+    markConfirmed: async (id, seq, _hash, fee) => {
       const r = state.get(id);
       if (r?.state !== "submitted") return false;
       Object.assign(r, { state: "confirmed", seq });
+      fees.push(fee);
       return true;
     },
     requeue: async (id, tx) => {
@@ -34,7 +36,7 @@ function memoryOutbox(rows: OutboxRow[], race = false) {
       return true;
     },
   };
-  return { store, state };
+  return { store, state, fees };
 }
 
 const key = PrivateKey.generateED25519();
@@ -91,6 +93,10 @@ describe("runLedgerWriter", () => {
     expect(second.confirmed).toEqual([{ msgId: "snapshot:20792", topicSeq: 1n, chargedFee: 620_999n }]);
     expect(second.submitted).toEqual([]);
     expect(s.outbox.state.get("snapshot:20792")?.state).toBe("confirmed");
+    // The fee is the mirror's charged fee, booked to the consensus day (1796486497 → 2026-12-05)
+    expect(s.outbox.fees).toEqual([
+      { txId: "0.0.9000002-1796486395-000000000", amount: 620_999n, pd: 20792 },
+    ]);
   });
 
   it("after a failed send, waits out the valid window, then re-signs under a new ID", async () => {

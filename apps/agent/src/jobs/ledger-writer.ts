@@ -1,4 +1,5 @@
-import type { Db, OutboxRow, SubmittedRow } from "@restaker/db";
+import { mirrorTimestampSeconds, periodOf } from "@restaker/core";
+import type { Db, HcsFee, OutboxRow, SubmittedRow } from "@restaker/db";
 import {
   markLedgerConfirmed,
   markLedgerSubmitted,
@@ -21,7 +22,8 @@ export interface OutboxStore {
   pending(limit: number): Promise<OutboxRow[]>;
   submitted(limit: number): Promise<SubmittedRow[]>;
   markSubmitted(msgId: string, tx: string): Promise<boolean>;
-  markConfirmed(msgId: string, topicSeq: bigint, runningHash: string): Promise<boolean>;
+  /** Also records the message's charged fee as an `hcs` cost, atomically. */
+  markConfirmed(msgId: string, topicSeq: bigint, runningHash: string, fee: HcsFee): Promise<boolean>;
   requeue(msgId: string, tx: string): Promise<boolean>;
 }
 
@@ -30,7 +32,7 @@ export function dbOutbox(db: Db): OutboxStore {
     pending: (limit) => pendingLedgerMessages(db, limit),
     submitted: (limit) => submittedLedgerMessages(db, limit),
     markSubmitted: (id, tx) => markLedgerSubmitted(db, id, tx),
-    markConfirmed: (id, seq, hash) => markLedgerConfirmed(db, id, seq, hash),
+    markConfirmed: (id, seq, hash, fee) => markLedgerConfirmed(db, id, seq, hash, fee),
     requeue: (id, tx) => requeueLedgerMessage(db, id, tx),
   };
 }
@@ -78,7 +80,11 @@ export async function runLedgerWriter(deps: LedgerWriterDeps, limit = 20): Promi
   for (const row of await deps.outbox.submitted(limit)) {
     const c = await deps.confirm(row.submittedTx, row.payload);
     if (c.state === "confirmed") {
-      await deps.outbox.markConfirmed(row.msgId, c.topicSeq, c.runningHash);
+      await deps.outbox.markConfirmed(row.msgId, c.topicSeq, c.runningHash, {
+        txId: row.submittedTx,
+        amount: c.chargedFee,
+        pd: periodOf(mirrorTimestampSeconds(c.consensusTimestamp)),
+      });
       report.confirmed.push({ msgId: row.msgId, topicSeq: c.topicSeq, chargedFee: c.chargedFee });
     } else if (c.state === "not-found") {
       const dead =
