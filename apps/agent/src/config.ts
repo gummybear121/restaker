@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import type { MirrorSource } from "@restaker/hedera";
 import { PUBLIC_MAINNET_MIRROR } from "@restaker/hedera";
@@ -25,6 +26,15 @@ export interface AgentConfig {
   logLevel: string;
 }
 
+/** The workspace root (the directory holding pnpm-workspace.yaml) at or above `from`, else `from`. */
+export function findWorkspaceRoot(from: string): string {
+  for (let dir = resolve(from); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, "pnpm-workspace.yaml"))) return dir;
+    if (dirname(dir) === dir) return resolve(from);
+  }
+}
+
+/** Relative paths (RESTAKER_ARCHIVE_DIR) resolve against the workspace root, not the package directory. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): AgentConfig {
   const e = EnvSchema.parse(env);
   const listed = e.MIRROR_SOURCES ? z.array(SourceSchema).parse(JSON.parse(e.MIRROR_SOURCES)) : [];
@@ -34,5 +44,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     ...(s.headers ? { headers: s.headers } : {}),
   }));
   if (!sources.some((s) => s.baseUrl === PUBLIC_MAINNET_MIRROR.baseUrl)) sources.push(PUBLIC_MAINNET_MIRROR);
-  return { archiveDir: resolve(cwd, e.RESTAKER_ARCHIVE_DIR), mirrorSources: sources, logLevel: e.LOG_LEVEL };
+  return {
+    archiveDir: resolve(findWorkspaceRoot(cwd), e.RESTAKER_ARCHIVE_DIR),
+    mirrorSources: sources,
+    logLevel: e.LOG_LEVEL,
+  };
 }
