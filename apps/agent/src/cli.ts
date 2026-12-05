@@ -10,6 +10,7 @@ import { loadConfig } from "./config.ts";
 import { runDaemon } from "./daemon.ts";
 import { formatCheck, runCheck } from "./jobs/check.ts";
 import { importArchive } from "./jobs/db-import.ts";
+import { runHealth } from "./jobs/health.ts";
 import { buildReport, formatReport } from "./jobs/report.ts";
 import { runSnapshotJob } from "./jobs/snapshot.ts";
 import { createLogger, type Logger } from "./log.ts";
@@ -26,6 +27,7 @@ const USAGE = `restaker-agent <command>
                                              V13 (b): request-rate ramp against one mirror source; stops at the first 429.
                                              {i} in --path becomes a counter, so each request misses the CDN cache
   db-import                                  copy every archived period into Postgres (DATABASE_URL)
+  health                                     period, archive, mirror lag, outbox and agent balance checks
 `;
 
 function buildMirror(log: Logger, sources: ReturnType<typeof loadConfig>["mirrorSources"]): Mirror {
@@ -147,6 +149,23 @@ export async function main(argv: string[]): Promise<number> {
         return results.some(bad) ? 2 : 0;
       } finally {
         await conn.close();
+      }
+    }
+    case "health": {
+      const conn = config.databaseUrl ? createDb(config.databaseUrl) : undefined;
+      try {
+        const checks = await runHealth({
+          mirror: buildMirror(log, config.mirrorSources),
+          archive,
+          ...(conn ? { db: conn.db } : {}),
+          ...(config.agentAccountId ? { agentAccountId: config.agentAccountId } : {}),
+        });
+        for (const c of checks) {
+          log[c.status === "alert" ? "fatal" : "info"](c, c.status === "alert" ? `ALERT: ${c.name}` : c.name);
+        }
+        return checks.some((c) => c.status === "alert") ? 1 : 0;
+      } finally {
+        await conn?.close();
       }
     }
     case "daemon": {

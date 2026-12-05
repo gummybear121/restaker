@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, count, eq } from "drizzle-orm";
 import { ledgerOutbox } from "./schema.ts";
 import type { Db } from "./store.ts";
 
@@ -61,4 +61,10 @@ export async function markLedgerConfirmed(
     .where(and(eq(ledgerOutbox.msgId, msgId), eq(ledgerOutbox.state, "submitted")))
     .returning({ msgId: ledgerOutbox.msgId });
   return rows.length === 1;
+}
+
+/** Number of messages not yet submitted (the health check alerts on a backlog). */
+export async function countPendingLedgerMessages(db: Db): Promise<number> {
+  const [row] = await db.select({ n: count() }).from(ledgerOutbox).where(eq(ledgerOutbox.state, "pending"));
+  return row?.n ?? 0;
 }

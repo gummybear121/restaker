@@ -20,6 +20,11 @@ const EnvSchema = z.object({
   LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error", "fatal"]).default("info"),
   /** Application role (restaker_app). Optional until the database is in use. */
   DATABASE_URL: z.string().optional(),
+  /** The agent's own account, once created (after V11). Enables the low-balance alert. */
+  AGENT_ACCOUNT_ID: z
+    .string()
+    .regex(/^0\.0\.\d+$/)
+    .optional(),
 });
 
 export interface AgentConfig {
@@ -27,6 +32,7 @@ export interface AgentConfig {
   mirrorSources: MirrorSource[];
   logLevel: string;
   databaseUrl: string | undefined;
+  agentAccountId: string | undefined;
 }
 
 /** The workspace root (the directory holding pnpm-workspace.yaml) at or above `from`, else `from`. */
@@ -52,5 +58,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     mirrorSources: sources,
     logLevel: e.LOG_LEVEL,
     databaseUrl: e.DATABASE_URL,
+    agentAccountId: e.AGENT_ACCOUNT_ID,
   };
 }
