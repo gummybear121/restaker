@@ -3,14 +3,15 @@
 One record per decision in build plan Section 3 (Phase 1 task A2), plus decisions and findings that came
 up while building. A record is changed only by a later record that supersedes it.
 
-| ADR                                       | Decision                                                      | Status                               |
-| ----------------------------------------- | ------------------------------------------------------------- | ------------------------------------ |
-| [0001](0001-holder-signs-every-move.md)   | The holder signs every move; direct wallet signature default  | Accepted, gated by V1/V3/V5          |
-| [0002](0002-success-fee-via-allowance.md) | 15% of extra reward for 12 months via a capped allowance      | Accepted, gated by V4/V7 and counsel |
-| [0003](0003-wf-v1-allocation.md)          | wf-v1: water-filling with buffer, hysteresis and move limits  | Accepted, forfeit gated by V8        |
-| [0004](0004-data-sources-and-archive.md)  | Paid mirror primary, public fallback, own daily archive       | Accepted, Hgraph gated by V13        |
-| [0005](0005-llm-explains-only.md)         | The LLM explains; it never computes or moves money            | Accepted, pricing gated by V17       |
-| [0006](0006-kms-keys.md)                  | Keys in AWS KMS, Ed25519 default, ECDSA recipe as alternative | Accepted, gated by V11               |
-| [0007](0007-package-layout.md)            | Separate packages because the SDK versions conflict           | Accepted, gated by V12               |
-| [0008](0008-compliance-posture.md)        | Holder decides, public rule, fees wait for counsel            | Accepted, fees gated by counsel      |
-| [0009](0009-product-name.md)              | Restaker is a working name until the name checks are done     | Open                                 |
+| ADR                                           | Decision                                                      | Status                               |
+| --------------------------------------------- | ------------------------------------------------------------- | ------------------------------------ |
+| [0001](0001-holder-signs-every-move.md)       | The holder signs every move; direct wallet signature default  | Accepted, gated by V1/V3/V5          |
+| [0002](0002-success-fee-via-allowance.md)     | 15% of extra reward for 12 months via a capped allowance      | Accepted, gated by V4/V7 and counsel |
+| [0003](0003-wf-v1-allocation.md)              | wf-v1: water-filling with buffer, hysteresis and move limits  | Accepted, forfeit gated by V8        |
+| [0004](0004-data-sources-and-archive.md)      | Paid mirror primary, public fallback, own daily archive       | Accepted, Hgraph gated by V13        |
+| [0005](0005-llm-explains-only.md)             | The LLM explains; it never computes or moves money            | Accepted, pricing gated by V17       |
+| [0006](0006-kms-keys.md)                      | Keys in AWS KMS, Ed25519 default, ECDSA recipe as alternative | Accepted, gated by V11               |
+| [0007](0007-package-layout.md)                | Separate packages because the SDK versions conflict           | Accepted, gated by V12               |
+| [0008](0008-compliance-posture.md)            | Holder decides, public rule, fees wait for counsel            | Accepted, fees gated by counsel      |
+| [0009](0009-product-name.md)                  | Restaker is a working name until the name checks are done     | Open                                 |
+| [0010](0010-integer-tinybar-lossless-json.md) | Integer tinybar everywhere; lossless JSON for mirror data     | Accepted                             |
