@@ -14,6 +14,7 @@ export * from "./allocator.ts";
 export * from "./node-events.ts";
 export * from "./node-health.ts";
 export * from "./backtest.ts";
+export * from "./rate-oracle.ts";
 export * from "./fee.ts";
 export * from "./checker.ts";
 export * from "./self-check.ts";
