@@ -54,6 +54,20 @@ export const NetworkNodeSchema = z.object({
 });
 export type NetworkNode = z.infer<typeof NetworkNodeSchema>;
 
+/** GET /api/v1/accounts/{id}?transactions=false */
+export const AccountSchema = z.object({
+  account: entityId,
+  balance: z.object({ balance: tinybar, timestamp: mirrorTimestamp }),
+  deleted: z.boolean(),
+  decline_reward: z.boolean(),
+  /** Phantom on removed nodes: the network forfeits it (build plan Section 2.1). */
+  pending_reward: tinybar,
+  staked_node_id: smallInt.nullable(),
+  staked_account_id: entityId.nullable(),
+  stake_period_start: mirrorTimestamp.nullable(),
+});
+export type Account = z.infer<typeof AccountSchema>;
+
 /** GET /api/v1/network/nodes (one page) */
 export const NetworkNodesPageSchema = z.object({
   nodes: z.array(NetworkNodeSchema),

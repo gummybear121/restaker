@@ -1,7 +1,49 @@
 import { describe, expect, it } from "vitest";
 import { loadSnapshotFixture } from "../../test/fixtures.ts";
 import { parseMirrorJson } from "./json.ts";
-import { NetworkNodesPageSchema, NetworkStakeSchema } from "./schemas.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { AccountSchema, NetworkNodesPageSchema, NetworkStakeSchema } from "./schemas.ts";
+
+const account = (id: string) =>
+  AccountSchema.parse(
+    parseMirrorJson(
+      readFileSync(
+        join(
+          import.meta.dirname,
+          "..",
+          "..",
+          "test",
+          "fixtures",
+          "mainnet",
+          "pd-20792",
+          `account-${id}.json`,
+        ),
+        "utf8",
+      ),
+    ),
+  );
+
+describe("AccountSchema on real mainnet accounts (fetched during period 20792)", () => {
+  it("reads 0.0.800, the staking reward account", () => {
+    const a = account("0.0.800");
+    expect(a.balance.balance).toBe(11897838961357329n);
+    expect(a.staked_node_id).toBeNull();
+  });
+
+  it("reads 0.0.10928850, staked to node_id 20 (0.0.23) since 2026-12-04", () => {
+    const a = account("0.0.10928850");
+    expect(a.staked_node_id).toBe(20);
+    expect(a.stake_period_start).toBe("1796342400.000000000");
+    expect(a.decline_reward).toBe(false);
+  });
+
+  it("reads 0.0.10223690, staked to removed node_id 27 with a phantom pending reward", () => {
+    const a = account("0.0.10223690");
+    expect(a.staked_node_id).toBe(27);
+    expect(a.pending_reward).toBe(37031702284n);
+  });
+});
 
 const fx = loadSnapshotFixture(20792);
 
