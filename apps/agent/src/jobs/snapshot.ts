@@ -76,6 +76,7 @@ export interface SnapshotJobOptions {
   /** Poll for the NODESTAKEUPDATE record until this time instead of failing at once. */
   waitUntil?: Date;
   sleep?: (ms: number) => Promise<void>;
+  now?: () => Date;
 }
 
 /**
@@ -92,6 +93,7 @@ export async function runSnapshotJob(
     ? await waitForPeriod(mirror, opts.period, {
         deadline: opts.waitUntil,
         ...(opts.sleep ? { sleep: opts.sleep } : {}),
+        ...(opts.now ? { now: opts.now } : {}),
       })
     : await findPeriodRecord(mirror, opts.period);
   if (!record) throw new PeriodNotOpenError(`period ${opts.period} has no NODESTAKEUPDATE record yet`);

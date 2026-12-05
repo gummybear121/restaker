@@ -1,0 +1,87 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Mirror, nodeStakeUpdatePath } from "@restaker/hedera";
+import {
+  periodRoutes,
+  startReplayServer,
+  type ReplayServer,
+} from "../../../packages/hedera/test/replay-server.ts";
+import { FileArchive } from "./archive/file-archive.ts";
+import { captureDay, nextDailyRun, runDaemon } from "./daemon.ts";
+import { createLogger } from "./log.ts";
+
+describe("nextDailyRun", () => {
+  it("schedules 00:00:20 UTC of the next day from mid-afternoon", () => {
+    expect(nextDailyRun(new Date("2026-12-05T14:30:00Z"), 20).toISOString()).toBe("2026-12-06T00:00:20.000Z");
+  });
+
+  it("schedules today if the offset has not passed yet", () => {
+    expect(nextDailyRun(new Date("2026-12-06T00:00:05Z"), 20).toISOString()).toBe("2026-12-06T00:00:20.000Z");
+  });
+
+  it("moves to tomorrow exactly at the run time", () => {
+    expect(nextDailyRun(new Date("2026-12-06T00:00:20Z"), 20).toISOString()).toBe("2026-12-07T00:00:20.000Z");
+  });
+});
+
+const EMPTY = '{"transactions":[],"links":{"next":null}}';
+let server: ReplayServer;
+let routes: Map<string, string>;
+let real: string;
+let dir: string;
+const log = createLogger("silent");
+
+beforeAll(async () => {
+  routes = periodRoutes(20792);
+  real = routes.get(nodeStakeUpdatePath(20792)) ?? "";
+  server = await startReplayServer(routes);
+});
+afterAll(() => server.close());
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "restaker-daemon-"));
+  routes.set(nodeStakeUpdatePath(20792), real);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const deps = () => ({
+  mirror: new Mirror([{ name: "replay", baseUrl: server.baseUrl }], {
+    retry: { sleep: async () => undefined },
+  }),
+  archive: new FileArchive(dir),
+});
+
+describe("captureDay on replayed mainnet period 20792", () => {
+  it("keeps retrying after the 00:05 alert until the mirror catches up", async () => {
+    routes.set(nodeStakeUpdatePath(20792), EMPTY);
+    let t = Date.parse("2026-12-05T00:00:20Z");
+    const sleeps: number[] = [];
+    const s = await captureDay(deps(), log, 20792, {
+      now: () => new Date(t),
+      sleep: async (ms) => {
+        t += ms;
+        sleeps.push(ms);
+        if (t > Date.parse("2026-12-05T00:07:00Z")) routes.set(nodeStakeUpdatePath(20792), real);
+      },
+    });
+    expect(s.period).toBe(20792);
+    // 5 s polls from 00:00:20 to the 00:05 deadline (56), then 1-minute retries until the record appears
+    expect(sleeps.filter((ms) => ms === 5_000)).toHaveLength(56);
+    expect(sleeps.slice(56)).toEqual([60_000, 60_000, 60_000]);
+  });
+});
+
+describe("runDaemon", () => {
+  it("captures today on start when it is missing, then stops at maxDays", async () => {
+    const t = Date.parse("2026-12-05T14:30:00Z");
+    const seen: number[] = [];
+    await runDaemon(deps(), log, {
+      now: () => new Date(t),
+      sleep: async () => undefined,
+      maxDays: 0,
+      onSnapshot: (s) => seen.push(s.period),
+    });
+    expect(seen).toEqual([20792]);
+  });
+});
