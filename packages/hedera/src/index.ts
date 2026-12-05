@@ -9,3 +9,4 @@ export * from "./stake-move.ts";
 export * from "./tx/ledger-message.ts";
 export * from "./ledger-confirm.ts";
 export * from "./accounts-crawl.ts";
+export * from "./kms/kms-signer.ts";
