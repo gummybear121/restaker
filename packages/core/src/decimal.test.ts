@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { cmp, dec, divideDown, mul, ONE, parseDec, sub, truncate } from "./decimal.ts";
+import { cmp, dec, divideDown, formatDec, mul, ONE, parseDec, sub, truncate } from "./decimal.ts";
+
+describe("formatDec", () => {
+  it("prints plain decimals losslessly and round-trips through parseDec", () => {
+    for (const s of ["1", "0.88235294", "-2.5", "0.00000001", "1200", "0.9861591692733564"]) {
+      expect(formatDec(parseDec(s))).toBe(s);
+    }
+    expect(formatDec(parseDec("1.2E+3"))).toBe("1200");
+    expect(formatDec(parseDec("0.50000"))).toBe("0.5");
+    expect(formatDec({ unscaled: 100000000n, scale: 8 })).toBe("1");
+  });
+});
 
 // Expected values come from Python's decimal module with Context(prec=8, rounding=ROUND_DOWN),
 // an implementation independent of this one (script kept in docs/verification/oracles/).

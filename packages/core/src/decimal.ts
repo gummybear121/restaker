@@ -73,3 +73,13 @@ export function parseDec(s: string): Dec {
   const unscaled = BigInt(`${sign}${int}${frac}`);
   return { unscaled, scale: frac.length - Number(exp) };
 }
+
+/** Plain decimal text without trailing zeros or exponent: "1", "0.88235294", "-2.5". Lossless. */
+export function formatDec(a: Dec): string {
+  if (a.scale <= 0) return (a.unscaled * pow10(-a.scale)).toString();
+  const neg = a.unscaled < 0n;
+  const digits = (neg ? -a.unscaled : a.unscaled).toString().padStart(a.scale + 1, "0");
+  const int = digits.slice(0, digits.length - a.scale);
+  const frac = digits.slice(digits.length - a.scale).replace(/0+$/, "");
+  return `${neg ? "-" : ""}${int}${frac ? `.${frac}` : ""}`;
+}
