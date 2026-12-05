@@ -23,6 +23,7 @@ import { runDaemon } from "./daemon.ts";
 import { formatCheck, runCheck } from "./jobs/check.ts";
 import { importArchive } from "./jobs/db-import.ts";
 import { runHealth } from "./jobs/health.ts";
+import { queueHcsCost } from "./jobs/ledger-costs.ts";
 import { dbOutbox, runLedgerWriter } from "./jobs/ledger-writer.ts";
 import { buildReport, formatReport } from "./jobs/report.ts";
 import { runSnapshotJob } from "./jobs/snapshot.ts";
@@ -46,6 +47,7 @@ const USAGE = `restaker-agent <command>
   health                                     period, archive, mirror lag, outbox and agent balance checks
   ledger-write                               one HCS ledger outbox pass: confirm submitted, then sign (KMS) and send pending.
                                              Needs DATABASE_URL, AGENT_ACCOUNT_ID, LEDGER_TOPIC_ID, KMS_LEDGER_KEY_ID
+  ledger-costs [--period N]                  queue the cost:hcs message for a finished period (default: yesterday)
   ledger-capital <tinybar> <from 0.0.x> <tx id> [note]
                                              queue a capital ledger message for builder funding (kept out of revenue)
   bootstrap topic|keylist|check-topic [--recovery-key DER] [--execute]
@@ -149,6 +151,22 @@ export async function main(argv: string[]): Promise<number> {
         return report.problems.length > 0 ? 1 : 0;
       } finally {
         sender.close();
+        await conn.close();
+      }
+    }
+    case "ledger-costs": {
+      const { values } = parseArgs({ args: rest, options: { period: { type: "string" } } });
+      if (!config.databaseUrl) {
+        process.stderr.write("ledger-costs needs DATABASE_URL\n");
+        return 64;
+      }
+      const period = values.period ? Number(values.period) : periodOf(Date.now() / 1000) - 1;
+      const conn = createDb(config.databaseUrl);
+      try {
+        const r = await queueHcsCost(conn.db, period);
+        log[r.result === "conflict" ? "error" : "info"](r, "hcs cost batch");
+        return r.result === "conflict" ? 2 : 0;
+      } finally {
         await conn.close();
       }
     }
