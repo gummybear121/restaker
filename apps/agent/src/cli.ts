@@ -37,7 +37,7 @@ import {
 } from "@restaker/hedera";
 import { FileArchive } from "./archive/file-archive.ts";
 import { loadConfig } from "./config.ts";
-import { runDaemon } from "./daemon.ts";
+import { type DaemonJobs, runDaemon } from "./daemon.ts";
 import { formatCheck, runCheck } from "./jobs/check.ts";
 import { runAccountCrawl } from "./jobs/crawl-accounts.ts";
 import { accountIdHolderRef, dbReconcileStore, runReconcile, saltedHolderRef } from "./jobs/reconcile.ts";
@@ -53,7 +53,7 @@ import {
   ShadowCheckError,
   shadowReportJson,
 } from "./jobs/shadow-check.ts";
-import { dbPayoutTriggerStore, runPayoutKeeper } from "./jobs/payout-keeper.ts";
+import { dbPayoutTriggerStore, type PayoutKeeperReport, runPayoutKeeper } from "./jobs/payout-keeper.ts";
 import {
   dbProposalStore,
   mirrorAccountSource,
@@ -160,6 +160,167 @@ function ledgerWriterFor(
       }),
     close: () => sender.close(),
   };
+}
+
+/** The mainnet mirror sources, or the public testnet mirror (as the reconcile and payout-keeper cases pick). */
+function mirrorForNetwork(
+  log: Logger,
+  config: ReturnType<typeof loadConfig>,
+  network: "mainnet" | "testnet",
+): Mirror {
+  return network === "mainnet"
+    ? buildMirror(log, config.mirrorSources)
+    : new Mirror([publicMirror("testnet")]);
+}
+
+/**
+ * The payout keeper as the `payout-keeper` case builds it, or undefined without AGENT_ACCOUNT_ID and
+ * KMS_OPERATOR_KEY_ID. Dry run unless `execute`.
+ */
+function payoutKeeperFor(
+  config: ReturnType<typeof loadConfig>,
+  log: Logger,
+  db: Db,
+  archive: FileArchive,
+  execute: boolean,
+): { run: (preAssessment?: boolean) => Promise<PayoutKeeperReport>; close: () => void } | undefined {
+  const { agentAccountId, ledger } = config;
+  const keyId = ledger.kmsOperatorKeyId;
+  if (!agentAccountId || !keyId) return undefined;
+  const mirror = mirrorForNetwork(log, config, ledger.network);
+  const sender = sdkSender(ledger.network);
+  return {
+    run: async (preAssessment) => {
+      const latest = archive.periods().at(-1);
+      return runPayoutKeeper(
+        {
+          store: dbPayoutTriggerStore(db),
+          account: async (id) => (await fetchAccount(mirror, id)).account,
+          liveNodeIds: async () =>
+            latest === undefined
+              ? new Set((await fetchNetworkNodes(mirror)).map((n) => n.node_id))
+              : new Set(loadArchivedSnapshot(archive, latest).nodes.map((n) => n.nodeId)),
+          payer: agentAccountId,
+          submitNodeAccountId: LEDGER_SUBMIT_NODE,
+          signer: await kmsSigner(awsKms(ledger.awsRegion), keyId),
+          send: (bytes) => sender.send(bytes),
+          confirm: (tx, account) => confirmPayoutTrigger(mirror, tx, account),
+        },
+        {
+          now: new Date(),
+          dryRun: !execute,
+          confirmAfterMs: 15_000,
+          ...(preAssessment ? { preAssessment } : {}),
+        },
+      );
+    },
+    close: () => sender.close(),
+  };
+}
+
+/**
+ * The daemon's job runners (daemon.ts SCHEDULE), each built as its CLI command builds it. Jobs that need
+ * the database are off without DATABASE_URL; the payout keeper also needs AGENT_ACCOUNT_ID and
+ * KMS_OPERATOR_KEY_ID and stays a dry run unless PAYOUT_KEEPER_EXECUTE=1; health runs only with
+ * DAEMON_HEALTH=1 (launchd's com.restaker.health already runs it every 10 minutes and notifies).
+ */
+function daemonJobs(
+  config: ReturnType<typeof loadConfig>,
+  log: Logger,
+  archive: FileArchive,
+  mirror: Mirror,
+  db: Db | undefined,
+  keeper: ReturnType<typeof payoutKeeperFor>,
+): DaemonJobs {
+  const jobs: DaemonJobs = {
+    reserveMonitor: async () => {
+      const full = runReserveMonitor(archive, { now: new Date() });
+      const r = { ...full, rates: `${full.rates.base.length} days (base, stress) omitted` };
+      if (r.alert) log.fatal(r, "ALERT: 0.0.800 reserve");
+      return r;
+    },
+  };
+  if (process.env["DAEMON_HEALTH"] === "1") {
+    jobs.health = async () => {
+      const checks = await runHealth({
+        mirror,
+        archive,
+        ...(db ? { db } : {}),
+        ...(config.agentAccountId ? { agentAccountId: config.agentAccountId } : {}),
+        kms: {
+          client: awsKms(config.ledger.awsRegion),
+          keyIds: [config.ledger.kmsOperatorKeyId, config.ledger.kmsKeyId].filter(
+            (k): k is string => k !== undefined,
+          ),
+        },
+      });
+      recordHealth(checks);
+      for (const c of checks) if (c.status === "alert") log.fatal(c, `ALERT: ${c.name}`);
+      return { alerts: checks.filter((c) => c.status === "alert").map((c) => c.name), checks: checks.length };
+    };
+  }
+  if (!db) return jobs;
+
+  const network = process.env["RESTAKER_NETWORK"] === "mainnet" ? "mainnet" : "testnet";
+  const reconcileMirror = mirrorForNetwork(log, config, network);
+  const salt = process.env["LEDGER_HOLDER_SALT"];
+  jobs.reconcile = async () => {
+    const r = await runReconcile(
+      {
+        mirror: reconcileMirror,
+        store: dbReconcileStore(db),
+        holderRef: salt ? saltedHolderRef(salt) : accountIdHolderRef,
+      },
+      { now: new Date() },
+    );
+    if (r.closed.some((c) => c.result === "ledger-conflict"))
+      log.error({ network, ...r }, "reconcile conflict");
+    return { network, ...r };
+  };
+  jobs.nodeEvents = async () => {
+    const s = await runNodeEventsJob({ archive, store: dbNodeEventStore(db), mirror });
+    if (s.mirror.status === "failed") log.warn({ detail: s.mirror.detail }, "node-events mirror feed failed");
+    return formatNodeEventsSummary(s);
+  };
+  jobs.proposals = async () => {
+    try {
+      return await runProposals({
+        archive,
+        store: dbProposalStore(db),
+        accounts: mirrorAccountSource(mirror),
+      });
+    } catch (e) {
+      if (
+        e instanceof KillSwitchError ||
+        e instanceof SigningWindowClosedError ||
+        e instanceof StaleSnapshotError
+      ) {
+        log.warn({ err: e.message }, "propose refused");
+        return { refused: e.message };
+      }
+      throw e;
+    }
+  };
+  jobs.shadowCheck = async () => {
+    try {
+      const r = await runShadowCheck({
+        snapshots: archiveSnapshots(archive),
+        proposals: dbShadowProposals(db),
+      });
+      if (r.breaches > 0) log.warn({ from: r.from, breaches: r.breaches }, "shadow-check breaches");
+      return { ...r, days: `${r.days.length} day report(s) omitted` };
+    } catch (e) {
+      if (e instanceof ShadowCheckError) return { skipped: e.message };
+      throw e;
+    }
+  };
+  if (keeper) {
+    jobs.payoutKeeper = () => keeper.run();
+    jobs.preAssessment = () => keeper.run(true);
+  }
+  // HOOK (fee engine): jobs.assessFees (1st 02:00) and jobs.collectFees (1st 03:00) are wired here once
+  // apps/agent/src/jobs/fee-engine.ts lands. crawlAccounts (Sunday 02:00) stays manual for now.
+  return jobs;
 }
 
 function buildMirror(log: Logger, sources: ReturnType<typeof loadConfig>["mirrorSources"]): Mirror {
@@ -865,15 +1026,26 @@ export async function main(argv: string[]): Promise<number> {
       const conn = config.databaseUrl ? createDb(config.databaseUrl) : undefined;
       const writer = conn ? ledgerWriterFor(config, log, conn.db) : undefined;
       log.info({ ledger: writer ? config.ledger.topicId : "off" }, "ledger publishing");
-      await runDaemon(
-        {
-          mirror: buildMirror(log, config.mirrorSources),
-          archive,
-          ...(conn ? { db: conn.db } : {}),
-          ...(writer ? { ledgerPass: writer.pass } : {}),
-        },
-        log,
-      );
+      const mirror = buildMirror(log, config.mirrorSources);
+      const execute = process.env["PAYOUT_KEEPER_EXECUTE"] === "1";
+      const keeper = conn ? payoutKeeperFor(config, log, conn.db, archive, execute) : undefined;
+      log.info({ payoutKeeper: keeper ? (execute ? "execute" : "dry run") : "off" }, "payout keeper");
+      try {
+        await runDaemon(
+          {
+            mirror,
+            archive,
+            ...(conn ? { db: conn.db } : {}),
+            ...(writer ? { ledgerPass: writer.pass } : {}),
+            jobs: daemonJobs(config, log, archive, mirror, conn?.db, keeper),
+          },
+          log,
+        );
+      } finally {
+        keeper?.close();
+        writer?.close();
+        await conn?.close();
+      }
       return 0;
     }
     default:

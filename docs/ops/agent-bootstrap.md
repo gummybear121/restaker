@@ -94,3 +94,29 @@ Check it with `pmset -g sched`.
 
 "The mainnet agent account signs through KMS. The ledger topic has ≥7 `snapshot` messages." Seven daily runs
 after step 6.
+
+## 8. Daemon schedule
+
+`agent daemon` runs every job below in one process (`apps/agent/src/daemon.ts`, `SCHEDULE`), in UTC, from the build
+plan Section 4.5 table. There is no pg-boss yet: one daemon, an in-memory record of the last slot each job ran, and
+the jobs' own idempotency for restarts. A restart re-runs today's latest slot of every job, so (for example) a
+restart at 14:30 runs the payout keeper again; it triggers nothing twice in one period. A job that throws is logged
+and counted, and runs again at its next slot. "After snapshot" jobs wait until today's capture (retried every
+minute) has succeeded, so a late capture delays them and never feeds them yesterday's data.
+
+| Time (UTC)                     | Job                                                          | Needs                                                               | Notes                                                             |
+| ------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 00:00:20, retried every minute | capture → database copy → ledger (`cost:hcs`, send, confirm) |                                                                     | `ALERT` if no period by 00:05                                     |
+| after the capture              | `shadow-check` → `node-events` → `propose`                   | snapshot, `DATABASE_URL`                                            | the kill switch stops `propose`                                   |
+| hourly at :10                  | `reconcile`                                                  | `DATABASE_URL` (`RESTAKER_NETWORK`, `LEDGER_HOLDER_SALT`)           |                                                                   |
+| hourly at :10                  | `node-events`                                                | snapshot, `DATABASE_URL`                                            |                                                                   |
+| 00:30                          | M1 reading, then `reserve-monitor`                           | snapshot                                                            | `ALERT: 0.0.800 reserve` on alert                                 |
+| 1st of month 00:50             | `payout-keeper` (pre-assessment)                             | snapshot, `DATABASE_URL`, `AGENT_ACCOUNT_ID`, `KMS_OPERATOR_KEY_ID` | dry run unless `PAYOUT_KEEPER_EXECUTE=1`                          |
+| daily 12:00                    | `payout-keeper`                                              | as above                                                            | dry run unless `PAYOUT_KEEPER_EXECUTE=1`                          |
+| every 10 min                   | `health`                                                     | `DAEMON_HEALTH=1`                                                   | off by default: `com.restaker.health` runs it and notifies        |
+| 1st of month 02:00, 03:00      | `assess-fees`, `collect-fees`                                |                                                                     | not wired yet (fee engine); collect waits for a successful assess |
+| Sunday 02:00                   | `crawl-accounts`                                             |                                                                     | not wired yet; run `agent crawl-accounts --all` by hand           |
+
+Not scheduled yet (no job exists): `pnl-daily` (00:45), `announcement-triage` (06:00), `remind` (18:00). There is no
+separate `close-window` at 23:45: `propose` refuses after 23:45 and `reconcile` expires open proposals hourly. The
+`daemon schedule` log line at start lists the jobs that are on and off.
