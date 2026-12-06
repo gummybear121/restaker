@@ -5,6 +5,7 @@ import { SnapshotCache } from "./checker.ts";
 import { createDbDashboardStore } from "./dashboard/db-store.ts";
 import { emptyDashboardStore } from "./dashboard/empty-store.ts";
 import { createDbSegmentStore } from "./segments/db-store.ts";
+import { firstStoreWithScan } from "./segments/fallback-store.ts";
 import { createPublishedSegmentStore } from "./segments/published-store.ts";
 import type { ApiConfig } from "./config.ts";
 import { buildServer } from "./server.ts";
@@ -46,7 +47,11 @@ export function createApi(config: ApiConfig) {
     // Without a database no account is a client: the dashboard says so instead of a missing route.
     dashboard: { store: conn ? createDbDashboardStore(conn.db) : emptyDashboardStore },
     // Without a database, the last published crawl (dated by its scannedAt).
-    segments: { store: conn ? createDbSegmentStore(conn.db) : createPublishedSegmentStore() },
+    segments: {
+      store: conn
+        ? firstStoreWithScan(createDbSegmentStore(conn.db), createPublishedSegmentStore())
+        : createPublishedSegmentStore(),
+    },
     ...(conn
       ? {
           proposals: {
