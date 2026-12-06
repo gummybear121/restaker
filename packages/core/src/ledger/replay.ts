@@ -66,8 +66,13 @@ export interface LedgerPnl {
   capitalIn: bigint;
   costs: LedgerCostAmount & { byKind: Partial<Record<LedgerCostKind, LedgerCostAmount>> };
   feesAssessed: bigint;
-  /** Revenue: fees actually pulled (`fee_collected`). */
+  /**
+   * Revenue: fees actually pulled (`fee_collected.fee`) minus refunds (`correction.amt`), each in its
+   * own period, as in ledger/pnl.ts (`pnl_daily.rev`).
+   */
   feesCollected: bigint;
+  /** Tinybar refunded to holders (`correction.amt`), already subtracted from `feesCollected`. */
+  refunds: bigint;
   /** feesCollected − tinybar costs. USD-micro costs are reported apart, not converted. */
   net: bigint;
 }
@@ -159,6 +164,7 @@ function emptyPnl(): LedgerPnl {
     costs: { tinybar: 0n, usdMicros: 0n, byKind: {} },
     feesAssessed: 0n,
     feesCollected: 0n,
+    refunds: 0n,
     net: 0n,
   };
 }
@@ -188,6 +194,14 @@ function addToPnl(pnl: LedgerPnl, m: LedgerMessage): boolean {
     case "fee_collected":
       pnl.feesCollected += BigInt(m.fee);
       break;
+    case "correction": {
+      // A refund reduces revenue in the correction's own period; without `amt` nothing moved.
+      if (m.amt === undefined) return false;
+      const refund = BigInt(m.amt);
+      pnl.refunds += refund;
+      pnl.feesCollected -= refund;
+      break;
+    }
     default:
       return false;
   }
@@ -197,8 +211,8 @@ function addToPnl(pnl: LedgerPnl, m: LedgerMessage): boolean {
 
 function negativeAmount(m: LedgerMessage): string | null {
   const amount =
-    m.t === "capital" || m.t === "cost"
-      ? m.amt
+    m.t === "capital" || m.t === "cost" || m.t === "correction"
+      ? (m.amt ?? null)
       : m.t === "fee_assessed" || m.t === "fee_collected"
         ? m.fee
         : null;
@@ -420,7 +434,8 @@ export function replayLedger(records: readonly unknown[]): LedgerReplay {
     warnings,
     lastSequence,
     periods,
-    total: { ...total, outstanding: total.feesAssessed - total.feesCollected },
+    // Outstanding compares with what was pulled; a refund does not put the fee back on the books.
+    total: { ...total, outstanding: total.feesAssessed - (total.feesCollected + total.refunds) },
     pnlChecks,
   };
 }

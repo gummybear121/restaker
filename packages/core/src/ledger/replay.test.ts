@@ -184,6 +184,7 @@ describe("replayLedger", () => {
       },
       feesAssessed: 24_023_745_900n,
       feesCollected: 20_000_000_000n,
+      refunds: 0n,
       net: 19_997_250_000n,
       outstanding: 4_023_745_900n,
     });
@@ -311,6 +312,96 @@ describe("replayLedger", () => {
     expect(r.warnings[3]?.text).toContain(`refers to "collect:missing", which is not on the topic`);
     // Revenue counts what was pulled, with or without an assessment on the topic.
     expect(r.total.feesCollected).toBe(44_023_745_901n);
+  });
+
+  describe("refunds (correction.amt)", () => {
+    // A third day, 20794: 3,000,000,000 tinybar of the 20793 collection is refunded.
+    const refund: LedgerMessage = {
+      ...head("correction:0.0.1234-1796601700-11", 20794),
+      t: "correction",
+      ref: "collect:0.0.10223690:2026-12",
+      reason: "assessment used the wrong snapshot",
+      refundTx: "0.0.1234-1796601700-11",
+      amt: "3000000000",
+    };
+    const cost: LedgerMessage = {
+      ...head("cost:hcs:20794", 20794),
+      t: "cost",
+      kind: "hcs",
+      amt: "400000",
+      cur: "tinybar",
+    };
+    // rev = 0 − 3,000,000,000; cost = 400,000; cumRev = 20,000,000,000 − 3,000,000,000.
+    const pnl: LedgerMessage = {
+      ...head("pnl:20794", 20794),
+      t: "pnl_daily",
+      rev: "-3000000000",
+      cost: "400000",
+      net: "-3000400000",
+      cumRev: "17000000000",
+      cumCost: "3150000",
+    };
+    const records = () => [
+      ...bookRecords(),
+      record(11, refund, 2 * D + 60),
+      record(12, cost, 2 * D + 120),
+      record(13, pnl, 2 * D + 180),
+    ];
+
+    it("subtracts a refund from revenue in the correction's own period; net and cumulative follow", () => {
+      const r = replayLedger(records());
+      expect(r.rejected).toEqual([]);
+      expect(r.warnings).toEqual([]);
+      const day = r.periods.find((p) => p.period === 20794);
+      expect(day).toMatchObject({
+        feesCollected: -3_000_000_000n,
+        refunds: 3_000_000_000n,
+        net: -3_000_400_000n,
+        cumulative: { feesCollected: 17_000_000_000n, costsTinybar: 3_150_000n, net: 16_996_850_000n },
+      });
+      // The period it refunds keeps its own revenue.
+      expect(r.periods.find((p) => p.period === 20793)?.feesCollected).toBe(20_000_000_000n);
+      expect(r.total).toMatchObject({
+        feesCollected: 17_000_000_000n,
+        refunds: 3_000_000_000n,
+        net: 16_996_850_000n,
+        // Outstanding compares the assessment with what was pulled, refunds or not.
+        outstanding: 4_023_745_900n,
+      });
+      expect(r.pnlChecks.map((c) => [c.period, c.differs])).toEqual([
+        [20793, []],
+        [20794, []],
+      ]);
+    });
+
+    it("flags a pnl_daily that ignores the refund", () => {
+      const all = records();
+      all[12] = record(13, { ...pnl, rev: "0", net: "-400000", cumRev: "20000000000" }, 2 * D + 180);
+      expect(replayLedger(all).pnlChecks[1]?.differs).toEqual(["rev", "net", "cumRev"]);
+    });
+
+    it("counts a correction without amt as no money and warns on a negative refund", () => {
+      const noMoney: LedgerMessage = {
+        ...head("correction:0.0.1234-1796601700-12", 20794),
+        t: "correction",
+        ref: "snapshot:20793",
+        reason: "typo",
+        refundTx: "0.0.1234-1796601700-12",
+      };
+      const r = replayLedger([...bookRecords(), record(11, noMoney, 2 * D + 60)]);
+      expect(r.total.refunds).toBe(0n);
+      expect(r.total.feesCollected).toBe(20_000_000_000n);
+      // A correction that moves no money opens no period row.
+      expect(r.periods.map((p) => p.period)).toEqual([20792, 20793]);
+
+      const negative = replayLedger([
+        ...bookRecords(),
+        record(11, { ...refund, amt: "-5" } as LedgerMessage, 2 * D + 60),
+      ]);
+      expect(negative.warnings.map((w) => [w.sequence, w.text])).toEqual([
+        [11, `correction "${refund.id}" has a negative amount -5`],
+      ]);
+    });
   });
 
   it("returns an empty book for an empty topic", () => {

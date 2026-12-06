@@ -119,4 +119,62 @@ describe("pnlForPeriod", () => {
     expect(replay.pnlChecks).toHaveLength(1);
     expect(replay.pnlChecks[0]?.differs).toEqual([]);
   });
+
+  it("agrees with the public replay period by period when there are refunds", () => {
+    const refunds = [
+      // Refund part of the 20792 collection in 20793, and more in 20794 with nothing else that day.
+      correctionLedgerMessage(
+        "fee_collected:0.0.42-1796428900-000000002",
+        "assessment used the wrong snapshot",
+        "0.0.42-1796515400-000000005",
+        20793,
+        AT,
+        4_000_000_000n,
+      ),
+      correctionLedgerMessage(
+        "fee_collected:0.0.42-1796428900-000000002",
+        "second part of the refund",
+        "0.0.42-1796601800-000000007",
+        20794,
+        AT,
+        1_000n,
+      ),
+      // No amt: moves nothing.
+      correctionLedgerMessage("snapshot:20792", "typo", "0.0.42-1796515500-000000006", 20793, AT),
+    ];
+    const book = [...messages, ...refunds];
+    const pnls = [20791, 20792, 20793, 20794].map((pd) => pnlForPeriod(book, pd));
+    const dailies = pnls.map((p) =>
+      pnlDailyLedgerMessage(p, new Date(Date.UTC(1970, 0, 1) + (p.pd + 1) * 86_400_000)),
+    );
+    const records = [...book, ...dailies].map((m, i) => ({
+      consensus_timestamp: `${1796515200 + i}.000000001`,
+      sequence_number: i + 1,
+      message: bytesToBase64(new TextEncoder().encode(encodeLedgerMessage(m))),
+      running_hash: "cmg=",
+      payer_account_id: "0.0.1234",
+    }));
+    const replay = replayLedger(records);
+    expect(replay.rejected).toEqual([]);
+    expect(replay.pnlChecks.map((c) => [c.period, c.differs])).toEqual(
+      pnls.map((p) => [p.pd, [] as string[]]),
+    );
+    for (const p of pnls) {
+      const row = replay.periods.find((r) => r.period === p.pd);
+      expect(row).toBeDefined();
+      expect([row?.feesCollected, row?.refunds, row?.costs.tinybar, row?.net]).toEqual([
+        p.rev,
+        p.refunds,
+        p.cost,
+        p.net,
+      ]);
+      expect([row?.cumulative.feesCollected, row?.cumulative.costsTinybar]).toEqual([p.cumRev, p.cumCost]);
+    }
+    expect(pnls[2]?.rev).toBe(5n - 4_000_000_000n);
+    expect(pnls[3]).toMatchObject({
+      rev: -1_000n,
+      refunds: 1_000n,
+      cumRev: 24_023_745_905n - 4_000_001_000n,
+    });
+  });
 });
