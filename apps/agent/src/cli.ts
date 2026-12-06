@@ -86,6 +86,7 @@ import { importArchive } from "./jobs/db-import.ts";
 import { runHealth } from "./jobs/health.ts";
 import { PeriodNotFinishedError, queueHcsCost } from "./jobs/ledger-costs.ts";
 import { dbPnlDailyDeps, runPnlDaily } from "./jobs/pnl-daily.ts";
+import { dbAllowanceStore, runAllowanceWatch } from "./jobs/allowances.ts";
 import { dbOutbox, runLedgerWriter, type LedgerWriterReport } from "./jobs/ledger-writer.ts";
 import { buildReport, formatReport } from "./jobs/report.ts";
 import { runSnapshotJob } from "./jobs/snapshot.ts";
@@ -118,6 +119,8 @@ const USAGE = `restaker-agent <command>
                                              RESTAKER_NETWORK picks the mirror, default testnet; LEDGER_HOLDER_SALT hashes
                                              opted-in holders)
   reserve-monitor                            0.0.800 b, drain and projected 85M dates (base/stress); exit 1 on alert
+  allowances                                 watch clients' HBAR allowances to the agent; publish changes, alert on
+                                             revoked or below the next fee (DATABASE_URL, AGENT_ACCOUNT_ID); exit 1 on alert
   weekly-metrics --out FILE [--week-ending N] [--json]
                                              aggregate weekly dashboard from the ledger, the archive and the database
   fee-engine [--execute] [--assess-only]     assess last month and publish fee_assessed; testnet also pulls (mainnet:
@@ -345,6 +348,23 @@ function daemonJobs(
       throw e;
     }
   };
+  const agentAccountId = config.agentAccountId;
+  if (agentAccountId) {
+    const allowanceMirror = mirrorForNetwork(log, config, config.ledger.network);
+    jobs.allowances = async () => {
+      const report = await runAllowanceWatch(
+        {
+          mirror: allowanceMirror,
+          store: dbAllowanceStore(db),
+          agentAccountId,
+          holderRef: salt ? saltedHolderRef(salt) : accountIdHolderRef,
+        },
+        { now: new Date() },
+      );
+      for (const a of report.alerts) log.fatal(a, "ALERT: allowance");
+      return { clients: report.clients, changes: report.changes.length, alerts: report.alerts.length };
+    };
+  }
   jobs.pnlDaily = async () => {
     const r = await runPnlDaily(dbPnlDailyDeps(db));
     if (r.result === "conflict") log.error(r, "pnl_daily conflict: a fee or cost arrived after publication");
@@ -910,6 +930,29 @@ export async function main(argv: string[]): Promise<number> {
           return 75;
         }
         throw e;
+      } finally {
+        await conn.close();
+      }
+    }
+    case "allowances": {
+      if (!config.databaseUrl || !config.agentAccountId) {
+        process.stderr.write("allowances needs DATABASE_URL and AGENT_ACCOUNT_ID\n");
+        return 64;
+      }
+      const salt = process.env["LEDGER_HOLDER_SALT"];
+      const conn = createDb(config.databaseUrl);
+      try {
+        const report = await runAllowanceWatch(
+          {
+            mirror: mirrorForNetwork(log, config, config.ledger.network),
+            store: dbAllowanceStore(conn.db),
+            agentAccountId: config.agentAccountId,
+            holderRef: salt ? saltedHolderRef(salt) : accountIdHolderRef,
+          },
+          { now: new Date() },
+        );
+        log[report.alerts.length > 0 ? "fatal" : "info"](report, "allowances");
+        return report.alerts.length > 0 ? 1 : 0;
       } finally {
         await conn.close();
       }

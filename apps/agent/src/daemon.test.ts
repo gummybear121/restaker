@@ -258,6 +258,7 @@ describe("runDaemon schedule (simulated clock, fake jobs)", () => {
       "capture",
       "shadowCheck",
       "reconcile",
+      "allowances",
       "nodeEvents",
       "proposals",
       "m1Reserve",

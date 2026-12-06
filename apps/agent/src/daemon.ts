@@ -143,6 +143,7 @@ export type JobRunner = () => Promise<unknown>;
 export type JobName =
   | "shadowCheck"
   | "reconcile"
+  | "allowances"
   | "nodeEvents"
   | "proposals"
   | "m1Reserve"
@@ -216,6 +217,13 @@ export const SCHEDULE: readonly ScheduledJob[] = [
     afterSnapshot: false,
     idempotent: "closes each proposal once (state checks; ledger message keyed by event id)",
     plan: "470 (hourly at :10)",
+  },
+  {
+    job: "allowances",
+    at: [{ kind: "hourly", minute: 10 }],
+    afterSnapshot: false,
+    idempotent: "ledger message keyed by the approving tx; re-reads change nothing",
+    plan: "470 (reconcile: allowance changes) and Phase 4 C (allowance revoked or below the next fee)",
   },
   {
     job: "nodeEvents",
