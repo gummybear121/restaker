@@ -78,8 +78,17 @@ LEDGER_TOPIC_ID=0.0.y agent ledger-write   # submits pending messages (snapshot:
 LEDGER_TOPIC_ID=0.0.y agent ledger-write   # a minute later: confirms them on the mirror
 ```
 
-From then on, the daemon queues each day's `snapshot` message (with `DATABASE_URL` set) and `ledger-write` sends
-it. Set `AGENT_ACCOUNT_ID` for the daemon's `health` low-balance alert.
+From then on the daemon publishes by itself. Give it `DATABASE_URL`, `AGENT_ACCOUNT_ID`, `LEDGER_TOPIC_ID` and
+`KMS_LEDGER_KEY_ID` (add them to the launchd plist's `EnvironmentVariables`, then
+`launchctl kickstart -k gui/$(id -u)/com.restaker.snapshot-daemon`). After each capture it queues the
+`snapshot` message and yesterday's `cost:hcs` batch, sends them, and confirms them a minute later. A failed pass
+is logged and caught up the next day, or by running `agent ledger-write` by hand. `AGENT_ACCOUNT_ID` also turns
+on the `health` low-balance alert.
+
+**Keep the Mac awake at 00:00 UTC.** On 2026-12-06 the Mac slept, so the capture slipped to 05:34 UTC and the
+M1 reading (00:30–01:30 UTC) was missed. A scheduled wake a few minutes before 00:00 UTC prevents that, for
+example `sudo pmset repeat wakeorpoweron MTWRFSU 00:55:00` when local time is UTC+1 (00:55 local = 23:55 UTC).
+Check it with `pmset -g sched`.
 
 ## 7. Exit criterion 5
 
