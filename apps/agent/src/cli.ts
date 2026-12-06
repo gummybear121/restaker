@@ -46,6 +46,15 @@ import { runAccountCrawl } from "./jobs/crawl-accounts.ts";
 import { accountIdHolderRef, dbReconcileStore, runReconcile, saltedHolderRef } from "./jobs/reconcile.ts";
 import { runReserveMonitor } from "./jobs/reserve-monitor.ts";
 import {
+  archiveMetricsSnapshots,
+  dbMetricsStore,
+  formatWeeklyMetrics,
+  outboxLedger,
+  runWeeklyMetrics,
+  WeeklyMetricsError,
+  weeklyMetricsJson,
+} from "./jobs/weekly-metrics.ts";
+import {
   archiveSnapshotSource,
   dbFeeEngineStore,
   type FeeEngineReport,
@@ -108,6 +117,8 @@ const USAGE = `restaker-agent <command>
                                              RESTAKER_NETWORK picks the mirror, default testnet; LEDGER_HOLDER_SALT hashes
                                              opted-in holders)
   reserve-monitor                            0.0.800 b, drain and projected 85M dates (base/stress); exit 1 on alert
+  weekly-metrics --out FILE [--week-ending N] [--json]
+                                             aggregate weekly dashboard from the ledger, the archive and the database
   fee-engine [--execute] [--assess-only]     assess last month and publish fee_assessed; testnet also pulls (mainnet:
                                              shadow, never signs). Dry run unless --execute (DATABASE_URL, AGENT_ACCOUNT_ID;
                                              pulls also KMS_OPERATOR_KEY_ID)
@@ -825,6 +836,44 @@ export async function main(argv: string[]): Promise<number> {
         return report.problems.length > 0 ? 1 : 0;
       } finally {
         fees?.close();
+        await conn.close();
+      }
+    }
+    case "weekly-metrics": {
+      if (!config.databaseUrl) {
+        process.stderr.write("weekly-metrics needs DATABASE_URL\n");
+        return 64;
+      }
+      const { values } = parseArgs({
+        args: rest,
+        options: { out: { type: "string" }, "week-ending": { type: "string" }, json: { type: "boolean" } },
+      });
+      if (!values.out) {
+        process.stderr.write("weekly-metrics needs --out FILE\n");
+        return 64;
+      }
+      const conn = createDb(config.databaseUrl);
+      try {
+        const r = await runWeeklyMetrics(
+          {
+            ledger: outboxLedger(conn.db),
+            snapshots: archiveMetricsSnapshots(archive),
+            store: dbMetricsStore(conn.db),
+          },
+          {
+            out: values.out,
+            ...(values["week-ending"] ? { weekEnding: Number(values["week-ending"]) } : {}),
+          },
+        );
+        process.stdout.write(values.json ? `${weeklyMetricsJson(r)}\n` : `${formatWeeklyMetrics(r)}\n`);
+        return 0;
+      } catch (e) {
+        if (e instanceof WeeklyMetricsError) {
+          process.stderr.write(`weekly-metrics: ${e.message}\n`);
+          return 75;
+        }
+        throw e;
+      } finally {
         await conn.close();
       }
     }
