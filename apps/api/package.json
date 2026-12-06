@@ -8,7 +8,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
-    "record:move-fixture": "tsx test/record-move-fixture.ts"
+    "record:move-fixture": "tsx test/record-move-fixture.ts",
+    "export:segments": "tsx scripts/export-segments.ts"
   },
   "dependencies": {
     "@restaker/core": "workspace:*",

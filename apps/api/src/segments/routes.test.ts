@@ -2,6 +2,8 @@ import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import type { SegmentScan, SegmentStore } from "./routes.ts";
 import { publicSegment, registerSegmentRoutes, SEGMENT_ORDER } from "./routes.ts";
+import { createPublishedSegmentStore } from "./published-store.ts";
+import { PUBLISHED_SEGMENTS } from "./published-snapshot.ts";
 
 const HBAR = 100_000_000n;
 // The crawl's printed loss per year, tinybar (scan-losses recomputes the same from the stored rows)
@@ -155,6 +157,20 @@ describe("GET /v1/mainnet/segments", () => {
     const body = (await get({ ...PUBLIC_ONLY, losses: new Map([["removed", REMOVED_LOSS]]) })).json();
     expect(body.segments[1]).toMatchObject({ segment: "over-cap", lossPerYearTinybar: "0" });
     expect(body.totals.lossPerYearTinybar).toBe(REMOVED_LOSS.toString());
+  });
+
+  it("serves a published snapshot as it is, for a deployment without a database", async () => {
+    const app = Fastify();
+    registerSegmentRoutes(app, { store: createPublishedSegmentStore() });
+    const res = await app.inject({ method: "GET", url: "/v1/mainnet/segments" });
+    await app.close();
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["cache-control"]).toBe("public, max-age=300");
+    expect(res.json()).toEqual(PUBLISHED_SEGMENTS);
+    // The snapshot is a public response: every row in display order, nothing raw.
+    expect(PUBLISHED_SEGMENTS.segments.map((r) => r.segment)).toEqual([...SEGMENT_ORDER]);
+    expect(res.body).not.toContain("maxBalance");
+    expect(res.body).not.toMatch(/0\.0\.\d/);
   });
 
   it("is 404, not cached, before any crawl is stored", async () => {

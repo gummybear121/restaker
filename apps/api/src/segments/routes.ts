@@ -49,8 +49,11 @@ export interface SegmentScan {
 }
 
 export interface SegmentStore {
-  /** The newest stored scan, or undefined when no crawl has been stored. */
-  latest(): Promise<SegmentScan | undefined>;
+  /**
+   * The newest stored scan, or undefined when no crawl has been stored. A store without the raw rows
+   * (published-store.ts) returns a response already published, which is served as it is.
+   */
+  latest(): Promise<SegmentScan | SegmentsResponse | undefined>;
 }
 
 export interface PublicSegmentRow {
@@ -161,6 +164,6 @@ export function registerSegmentRoutes(app: FastifyInstance, opts: { store: Segme
       return reply.code(404).send({ error: "not_found", message: "no account crawl has been stored yet" });
     }
     void reply.header("cache-control", "public, max-age=300");
-    return segmentsResponse(scan);
+    return "segments" in scan ? scan : segmentsResponse(scan);
   });
 }
