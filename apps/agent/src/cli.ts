@@ -77,6 +77,7 @@ import {
 import { dbNodeEventStore, formatNodeEventsSummary, runNodeEventsJob } from "./jobs/node-events.ts";
 import { attention, buildOpsView, formatOpsView, opsViewJson } from "./jobs/ops-view.ts";
 import { dbScanSource, runSegmentStats, SegmentStatsError } from "./jobs/segment-stats.ts";
+import { dbScanLossStore, runScanLosses } from "./jobs/scan-losses.ts";
 import {
   archiveSnapshots,
   dbShadowProposals,
@@ -149,6 +150,9 @@ const USAGE = `restaker-agent <command>
                                              proposals vs the next snapshots: buffer breaches, rate error (internal)
   segment-stats --out FILE [--scan-id N] [--min-hbar N]
                                              aggregate-only public segment numbers from the latest crawl
+  scan-losses [--scan-id N]                  recompute a stored crawl's reward lost per year per segment (default: the
+                                             latest scan) from its rows and its period's archived snapshot, and store
+                                             it for /v1/mainnet/segments. No mirror requests (DATABASE_URL)
   crawl-accounts --max-pages N | --all [--min-hbar 10000] [--out FILE]
                                              weekly crawl of accounts at or above the minimum, classified against today's
                                              snapshot; prints segment totals and stake per removed node_id. ~1,057 pages
@@ -785,6 +789,43 @@ export async function main(argv: string[]): Promise<number> {
       } catch (e) {
         if (e instanceof SegmentStatsError || e instanceof StaleSnapshotError) {
           process.stderr.write(`segment-stats: ${e.message}\n`);
+          return 75;
+        }
+        throw e;
+      } finally {
+        await conn.close();
+      }
+    }
+    case "scan-losses": {
+      if (!config.databaseUrl) {
+        process.stderr.write("scan-losses needs DATABASE_URL\n");
+        return 64;
+      }
+      const { values } = parseArgs({ args: rest, options: { "scan-id": { type: "string" } } });
+      const scanIdArg = values["scan-id"];
+      if (scanIdArg !== undefined && !/^[1-9]\d*$/.test(scanIdArg)) {
+        process.stderr.write("--scan-id must be a scan ID (Unix seconds)\n");
+        return 64;
+      }
+      const conn = createDb(config.databaseUrl);
+      try {
+        const r = await runScanLosses(
+          { archive, scans: dbScanSource(conn.db), store: dbScanLossStore(conn.db) },
+          scanIdArg === undefined ? {} : { scanId: BigInt(scanIdArg) },
+        );
+        const json = JSON.stringify(r, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v), 2);
+        process.stdout.write(`${json}\n`);
+        if (r.reclassified > 0) {
+          log.warn(
+            { scanId: r.scanId, reclassified: r.reclassified },
+            "re-check disagrees with stored segments",
+          );
+        }
+        log.info({ scanId: r.scanId, period: r.period, accounts: r.accounts }, "scan-losses stored");
+        return 0;
+      } catch (e) {
+        if (e instanceof SegmentStatsError || e instanceof StaleSnapshotError) {
+          process.stderr.write(`scan-losses: ${e.message}\n`);
           return 75;
         }
         throw e;

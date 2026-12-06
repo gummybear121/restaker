@@ -1,7 +1,7 @@
 import type { ScanSummary } from "@restaker/core";
 import { checkAccount, periodOf, ScanAccumulator } from "@restaker/core";
 import type { AccountScanRow, Db } from "@restaker/db";
-import { storeAccountScan } from "@restaker/db";
+import { segment as segmentEnum, storeAccountScan, storeScanSegmentLosses } from "@restaker/db";
 import type { CrawlOptions, Mirror } from "@restaker/hedera";
 import { crawlAccounts } from "@restaker/hedera";
 import type { FileArchive } from "../archive/file-archive.ts";
@@ -35,7 +35,10 @@ export interface CrawlJobResult {
   complete: boolean;
   /** Deleted accounts the mirror still lists; not classified. */
   deleted: number;
-  /** Rows written to account_scans: only a complete crawl is stored. */
+  /**
+   * Rows written to account_scans: only a complete crawl is stored, together with its loss per year
+   * per segment (account_scan_segments).
+   */
   stored: number;
   summary: ScanSummary;
 }
@@ -97,6 +100,15 @@ export async function runAccountCrawl(
     opts.onPage?.(page.page, page.accounts.length);
   }
 
-  const stored = complete && deps.db ? await storeAccountScan(deps.db, rows) : 0;
-  return { scanId, period, pages, complete, deleted, stored, summary: acc.summary() };
+  const summary = acc.summary();
+  let stored = 0;
+  if (complete && deps.db) {
+    stored = await storeAccountScan(deps.db, rows);
+    await storeScanSegmentLosses(
+      deps.db,
+      scanId,
+      segmentEnum.enumValues.map((s) => ({ segment: s, lossPerYear: summary.segments[s].lossPerYear })),
+    );
+  }
+  return { scanId, period, pages, complete, deleted, stored, summary };
 }

@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Account, AllocatorParams, Segment } from "@restaker/core";
+import type { Account, AllocatorParams, CheckResult, Segment, Snapshot } from "@restaker/core";
 import {
   checkAccount,
   periodDate,
@@ -137,10 +137,10 @@ function safe(b: Bucket): boolean {
 const isPublic = (s: Segment): s is PublicSegmentName => (PUBLIC_SEGMENTS as readonly Segment[]).includes(s);
 
 /** A stored crawl row as the mirror account the checker reads (pending_reward is not stored). */
-function asAccount(r: ScanRowLite, scannedAt: string): Account {
+function asAccount(r: ScanRowLite, scanId: bigint): Account {
   return {
     account: r.accountId,
-    balance: { balance: r.balance, timestamp: scannedAt },
+    balance: { balance: r.balance, timestamp: `${scanId}.000000000` },
     deleted: false,
     decline_reward: r.declineReward,
     pending_reward: 0n,
@@ -150,6 +150,35 @@ function asAccount(r: ScanRowLite, scannedAt: string): Account {
   };
 }
 
+/**
+ * The archived snapshot of a stored scan's period: the one the crawl classified against. Throws
+ * StaleSnapshotError when that period is not archived.
+ */
+export function scanPeriodSnapshot(
+  archive: FileArchive,
+  scanId: bigint,
+): { period: number; snapshot: Snapshot } {
+  const period = periodOf(Number(scanId));
+  if (!archive.has(period)) {
+    throw new StaleSnapshotError(`period ${period} of scan ${scanId} is not archived`);
+  }
+  return { period, snapshot: loadArchivedSnapshot(archive, period) };
+}
+
+/**
+ * Re-checks one stored crawl row with core checkAccount against its scan period's snapshot, as the
+ * crawl did. The stored row holds every input the loss depends on (balance, node, decline_reward);
+ * pending_reward is not stored, so pendingRewardPhantom is always false here.
+ */
+export function recheckScanRow(
+  row: ScanRowLite,
+  scanId: bigint,
+  snapshot: Snapshot,
+  params: AllocatorParams = WF_V1_PARAMS,
+): CheckResult {
+  return checkAccount(asAccount(row, scanId), snapshot, params);
+}
+
 /** The `segment-stats` job: aggregate the newest stored crawl into the public JSON. */
 export async function runSegmentStats(
   deps: SegmentStatsDeps,
@@ -157,13 +186,8 @@ export async function runSegmentStats(
 ): Promise<PublicSegmentStats> {
   const scanId = opts.scanId ?? (await deps.scans.latestScanId());
   if (scanId === undefined) throw new SegmentStatsError("no stored account scan; run crawl-accounts --all");
-  const period = periodOf(Number(scanId));
-  if (!deps.archive.has(period)) {
-    throw new StaleSnapshotError(`period ${period} of scan ${scanId} is not archived`);
-  }
-  const snapshot = loadArchivedSnapshot(deps.archive, period);
+  const { period, snapshot } = scanPeriodSnapshot(deps.archive, scanId);
   const params = opts.params ?? WF_V1_PARAMS;
-  const scannedAtTs = `${scanId}.000000000`;
 
   const segments = Object.fromEntries(PUBLIC_SEGMENTS.map((s) => [s, empty()])) as Record<
     PublicSegmentName,
@@ -176,7 +200,7 @@ export async function runSegmentStats(
       scanned += 1;
       if (!isPublic(row.segment)) continue;
       const hbar = wholeHbar(row.balance);
-      const loss = checkAccount(asAccount(row, scannedAtTs), snapshot, params).lossPerYear;
+      const loss = recheckScanRow(row, scanId, snapshot, params).lossPerYear;
       add(segments[row.segment], hbar, loss);
       if (row.segment === "removed" && row.stakedNodeId !== null) {
         let b = removed.get(row.stakedNodeId);

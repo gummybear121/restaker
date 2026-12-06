@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { accountScans, createDb } from "@restaker/db";
+import { accountScans, accountScanSegments, createDb, scanSegmentLosses } from "@restaker/db";
 import { Mirror } from "@restaker/hedera";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -74,7 +74,10 @@ const appUrl = process.env["TEST_DATABASE_URL"];
 describe.skipIf(!ownerUrl || !appUrl)("runAccountCrawl storage (live database)", () => {
   let conn: ReturnType<typeof createDb>;
   const scanId = BigInt(NOW.getTime() / 1000);
-  const clean = () => conn.db.delete(accountScans).where(eq(accountScans.scanId, scanId));
+  const clean = async () => {
+    await conn.db.delete(accountScans).where(eq(accountScans.scanId, scanId));
+    await conn.db.delete(accountScanSegments).where(eq(accountScanSegments.scanId, scanId));
+  };
   beforeAll(async () => {
     await migrateDatabase(ownerUrl ?? "");
     conn = createDb(appUrl ?? "");
@@ -91,6 +94,7 @@ describe.skipIf(!ownerUrl || !appUrl)("runAccountCrawl storage (live database)",
       { ...fast, maxPages: 1 },
     );
     expect(partial.stored).toBe(0);
+    expect(await scanSegmentLosses(conn.db, scanId)).toBeUndefined();
     const whole = await runAccountCrawl({ mirror: mirror(), archive, db: conn.db }, fast);
     expect(whole.stored).toBe(10);
     const rows = await conn.db.select().from(accountScans).where(eq(accountScans.scanId, scanId));
@@ -98,5 +102,9 @@ describe.skipIf(!ownerUrl || !appUrl)("runAccountCrawl storage (live database)",
       ["0.0.2", "0.0.3", "0.0.4", "0.0.6", "0.0.7", "0.0.8", "0.0.9", "0.0.10", "0.0.11", "0.0.12"].sort(),
     );
     expect(rows.every((r) => r.segment === "not-node-staked" && r.balance >= 1_000_000_000_000n)).toBe(true);
+    // The loss per segment is stored with the rows: every segment, none of these accounts losing anything
+    const losses = await scanSegmentLosses(conn.db, scanId);
+    expect(losses?.size).toBe(7);
+    expect([...(losses?.values() ?? [])].every((v) => v === 0n)).toBe(true);
   });
 });
