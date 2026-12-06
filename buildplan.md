@@ -1363,9 +1363,9 @@ Every URL cited in this plan (122 unique links), grouped by type. All were cited
 
 ### Research notes this plan is built on (local files)
 
-- `/Users/damiafo/Documents/projects/research_notes/Restaker build plan/staking_protocol_mechanics.md`
-- `/Users/damiafo/Documents/projects/research_notes/Restaker build plan/wallet_signing_and_fees.md`
-- `/Users/damiafo/Documents/projects/research_notes/Restaker build plan/market_customers_compliance.md`
-- `/Users/damiafo/Documents/projects/research_notes/Restaker build plan/architecture_and_ops.md`
-- Raw data used to re-check the removed-node totals and the HIP-782 formula: `/Users/damiafo/Documents/projects/research_notes/Restaker build plan/raw_data/restaker_data/` (`acc_10k.json`, `nodes1.json`, `nodes2.json`, `stake.json`, `hip-782.md`)
-- Background: `/Users/damiafo/Documents/projects/reports/Partner track product ideas.md` (the Restake card in the Hedera section)
+- research note `staking_protocol_mechanics.md`
+- research note `wallet_signing_and_fees.md`
+- research note `market_customers_compliance.md`
+- research note `architecture_and_ops.md`
+- Raw data used to re-check the removed-node totals and the HIP-782 formula: the research raw data (`acc_10k.json`, `nodes1.json`, `nodes2.json`, `stake.json`, `hip-782.md`)
+- Background: report `Partner track product ideas.md` (the Restake card in the Hedera section)
