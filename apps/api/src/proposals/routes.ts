@@ -53,10 +53,12 @@ export interface ProposalRouteOptions {
   mirror?: Mirror;
   proposals: ProposalSource;
   /**
-   * Restaker's moves already committed for period `pd` (executed or signed), not including the proposal
-   * being built. They count against the target's room on top of the latest snapshot.
+   * Restaker's moves already committed for period `pd` (executed or signed). The route passes the
+   * proposal being built as `excludeId`, which must be left out, so a re-request for a signed proposal
+   * does not count its own stake against its own target. They count against the target's room on top
+   * of the latest snapshot.
    */
-  committedMoves: (pd: Period) => Promise<StakeMove[]>;
+  committedMoves: (pd: Period, excludeId?: string) => Promise<StakeMove[]>;
   latestSnapshot: () => Promise<Snapshot>;
   now: () => Date;
 }
@@ -81,7 +83,13 @@ export function registerProposalRoutes(app: FastifyInstance, opts: ProposalRoute
       });
     }
 
-    const proposal = await opts.proposals.get(id.data);
+    let proposal: ProposalRecord | undefined;
+    try {
+      proposal = await opts.proposals.get(id.data);
+    } catch (err) {
+      req.log.error({ err }, "proposal store unavailable");
+      return reply.code(503).send({ error: "state_unavailable" });
+    }
     if (!proposal) return reply.code(404).send({ error: "not_found" });
     const at = opts.now();
     if (!BUILDABLE.has(proposal.state)) {
@@ -107,7 +115,10 @@ export function registerProposalRoutes(app: FastifyInstance, opts: ProposalRoute
     let snapshot: Snapshot;
     let committed: StakeMove[];
     try {
-      [snapshot, committed] = await Promise.all([opts.latestSnapshot(), opts.committedMoves(proposal.pd)]);
+      [snapshot, committed] = await Promise.all([
+        opts.latestSnapshot(),
+        opts.committedMoves(proposal.pd, proposal.id),
+      ]);
     } catch (err) {
       req.log.error({ err }, "snapshot or committed moves unavailable");
       return reply.code(503).send({ error: "state_unavailable" });

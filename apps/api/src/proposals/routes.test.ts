@@ -42,17 +42,14 @@ function proposal(over: Partial<ProposalRecord> = {}): ProposalRecord {
   };
 }
 
-function server(
-  records: ProposalRecord[],
-  opts: Partial<Omit<ProposalRouteOptions, "proposals">> & { at?: Date } = {},
-) {
+function server(records: ProposalRecord[], opts: Partial<ProposalRouteOptions> & { at?: Date } = {}) {
   const app = Fastify();
   const byId = new Map(records.map((r) => [r.id, r]));
   const asked: number[] = [];
   registerProposalRoutes(app, {
     network: opts.network ?? "mainnet",
     ...(opts.mirror ? { mirror: opts.mirror } : {}),
-    proposals: { get: async (id) => byId.get(id) },
+    proposals: opts.proposals ?? { get: async (id) => byId.get(id) },
     committedMoves:
       opts.committedMoves ??
       (async (pd) => {
@@ -205,6 +202,32 @@ describe("POST /v1/proposals/:id/tx refuses", () => {
     const freed: StakeMove[] = [...committed, { from: 38, to: 35, stake: 10_000_000n * HBAR }];
     const ok = server([p], { committedMoves: async () => freed });
     expect((await post(ok.app, p.id)).statusCode).toBe(200);
+  });
+
+  it("a proposal store failure with 503 state_unavailable, without internal details", async () => {
+    const { app } = server([], {
+      proposals: {
+        get: async () => {
+          throw new Error('Failed query: select "id" from "proposals"');
+        },
+      },
+    });
+    const res = await post(app, "AAAAAAAAAAAAAAAAAAAAAA");
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ error: "state_unavailable" });
+  });
+
+  it("asks for the period's committed moves without the proposal being built", async () => {
+    const p = proposal({ toNode: 38, stake: 5_000_000n * HBAR });
+    const calls: [number, string | undefined][] = [];
+    const { app } = server([p], {
+      committedMoves: async (pd, excludeId) => {
+        calls.push([pd, excludeId]);
+        return [];
+      },
+    });
+    expect((await post(app, p.id)).statusCode).toBe(200);
+    expect(calls).toEqual([[p.pd, p.id]]);
   });
 
   it("a target that is not in the latest snapshot with 409 no_room", async () => {

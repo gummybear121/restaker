@@ -35,6 +35,19 @@ export function buildServer(opts: ApiOptions): FastifyInstance {
   const now = opts.now ?? (() => new Date());
   const app = Fastify({ logger: opts.logger ?? false, ...serverLimits(opts.limits) });
   if (opts.hardening !== false) registerHardening(app, { now, ...opts.hardening });
+  // An unexpected error is logged in full but answered without its message (it may hold SQL or paths).
+  app.setErrorHandler((error, req, reply) => {
+    const err = error as { statusCode?: unknown; code?: unknown; message?: unknown };
+    const status = typeof err.statusCode === "number" && err.statusCode >= 400 ? err.statusCode : 500;
+    if (status >= 500) {
+      req.log.error({ err: error }, "unhandled error");
+      return reply.code(status).send({ error: "internal_error" });
+    }
+    return reply.code(status).send({
+      error: typeof err.code === "string" ? err.code : "bad_request",
+      message: typeof err.message === "string" ? err.message : "bad request",
+    });
+  });
 
   app.get("/v1/health", async () => ({ ok: true, network: opts.network }));
   if (opts.checkMirror) {

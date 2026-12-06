@@ -1,10 +1,16 @@
 import { parseMirrorJson } from "@restaker/core";
+import { createDb, dbProposalSource } from "@restaker/db";
 import { fetchAccount, Mirror } from "@restaker/hedera";
+import { SnapshotCache } from "./checker.ts";
 import { loadApiConfig } from "./config.ts";
 import { buildServer } from "./server.ts";
 
 const config = loadApiConfig();
 const mirror = new Mirror(config.mirrorSources);
+const now = () => new Date();
+const conn = config.databaseUrl ? createDb(config.databaseUrl) : undefined;
+// Room for a proposal is re-checked against the network the move is built for.
+const moveSnapshots = new SnapshotCache(mirror, now, 5 * 60_000);
 const app = buildServer({
   network: config.network,
   mirror,
@@ -29,6 +35,16 @@ const app = buildServer({
       : { handlerTimeoutMs: config.hardening.handlerTimeoutMs }),
   },
   checkCacheTtlMs: config.hardening.checkCacheTtlMs,
+  ...(conn
+    ? {
+        proposals: {
+          proposals: dbProposalSource(conn.db),
+          committedMoves: dbProposalSource(conn.db).committedMoves,
+          latestSnapshot: async () => (await moveSnapshots.get()).raw.snapshot,
+        },
+      }
+    : {}),
   logger: { level: config.logLevel },
 });
+app.addHook("onClose", async () => conn?.close());
 await app.listen({ host: config.host, port: config.port });

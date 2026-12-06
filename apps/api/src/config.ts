@@ -28,6 +28,8 @@ const EnvSchema = z.object({
   API_SESSION_SECRET: z.string().optional(),
   /** Host name shown in the sign-in challenge text. */
   API_AUTH_DOMAIN: z.string().default("localhost"),
+  /** Postgres for stored proposals (the agent's DATABASE_URL). Unset: the /v1/proposals routes are off. */
+  DATABASE_URL: z.string().optional(),
   API_HOST: z.string().default("127.0.0.1"),
   API_PORT: z.coerce.number().int().min(1).max(65_535).default(3001),
   LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error", "fatal"]).default("info"),
@@ -39,6 +41,8 @@ export interface ApiConfig {
   checkMirrorSources: MirrorSource[];
   /** Present only when API_SESSION_SECRET is set. */
   auth: { domain: string; sessionSecret: Uint8Array } | undefined;
+  /** Present only when DATABASE_URL is set. */
+  databaseUrl: string | undefined;
   /** Rate limits, mirror budget, cache TTL, proxy trust and timeouts (API_RATE_LIMITS etc.). */
   hardening: HardeningEnv;
   host: string;
@@ -68,6 +72,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     auth: e.API_SESSION_SECRET
       ? { domain: e.API_AUTH_DOMAIN, sessionSecret: sessionSecretFromEnv(env) }
       : undefined,
+    databaseUrl: e.DATABASE_URL,
     hardening: hardeningEnv(env),
     host: e.API_HOST,
     port: e.API_PORT,

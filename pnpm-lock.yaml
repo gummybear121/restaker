@@ -91,6 +91,9 @@ importers:
       '@restaker/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@restaker/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@restaker/hedera':
         specifier: workspace:*
         version: link:../../packages/hedera

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { PreparedStakeMove, StakeMoveIntent } from "@restaker/core";
-import { Mirror } from "@restaker/hedera";
+import { Mirror, publicMirror } from "@restaker/hedera";
 import { buildStakeMove } from "@restaker/hedera";
 import { MOVE_FIXTURE } from "../test/fixture-paths.ts";
 import { replayTestnetNodes } from "../test/replay-fetch.ts";
@@ -110,5 +110,37 @@ describe("loadApiConfig", () => {
       API_MIRROR_SOURCES: JSON.stringify([{ name: "hgraph", baseUrl: "https://example.invalid" }]),
     });
     expect(c.mirrorSources.map((s) => s.name)).toEqual(["hgraph", "public-mainnet"]);
+  });
+});
+
+describe("error handler", () => {
+  it("answers an unexpected error with 500 internal_error and no internal details", async () => {
+    const app = buildServer({
+      network: "testnet",
+      mirror: new Mirror([publicMirror("testnet")]),
+      hardening: false,
+    });
+    app.get("/boom", async () => {
+      throw new Error('Failed query: select "secret" from "proposals"');
+    });
+    const res = await app.inject({ method: "GET", url: "/boom" });
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toEqual({ error: "internal_error" });
+  });
+
+  it("keeps client errors such as a malformed JSON body as 4xx with their message", async () => {
+    const app = buildServer({
+      network: "testnet",
+      mirror: new Mirror([publicMirror("testnet")]),
+      hardening: false,
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/moves/prepare",
+      headers: { "content-type": "application/json" },
+      payload: "{not json",
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json<{ error: string }>().error).toBe("FST_ERR_CTP_INVALID_JSON_BODY");
   });
 });
