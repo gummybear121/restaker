@@ -3,6 +3,8 @@
 > Build plan task H. Freeze: 2026-12-06 15:00 UTC. Everything below is a real artefact that anyone can
 > re-check, or it is marked **not done** with the reason. **Restaker has no fee revenue yet** (see
 > [Why there is no revenue yet](#why-there-is-no-revenue-yet)).
+>
+> **Approved by the owner on 2026-12-06** (before the freeze).
 
 ## What it is
 
@@ -127,7 +129,10 @@ packages/core     pure reward engine, schemas, ledger messages (no SDK, no I/O)
 packages/hedera   mirror client with failover, period detector, snapshots, transactions (SDK 2.90.1)
 packages/db       Postgres via drizzle-orm: archive store, append-only audit log, ledger outbox
 apps/agent        CLI and daemon: snapshot, verify, report, check, db-import, health, crawl-accounts,
-                  ledger-write, ledger-costs, bootstrap, v11
+                  ledger-write, ledger-costs, bootstrap, v11; and, built but not yet run on mainnet
+                  (no clients, no agent account): reconcile, propose, payout-keeper, fee-engine
+                  (mainnet: shadow only), allowances, pnl-daily, reserve-monitor, node-events,
+                  shadow-check, weekly-metrics, control (kill switch), ops
 apps/api          prepares staking-move bytes for the holder's wallet
 apps/web          Next.js app on the wallet stack (SDK 2.79.0)
 ```
