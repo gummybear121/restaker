@@ -15,3 +15,4 @@ export * from "./proposal-source.ts";
 export * from "./holder-reads.ts";
 export * from "./holder-alerts-store.ts";
 export { migrateDatabase } from "./migrate.ts";
+export * from "./consent-store.ts";
