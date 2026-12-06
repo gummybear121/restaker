@@ -87,6 +87,7 @@ import { runHealth } from "./jobs/health.ts";
 import { PeriodNotFinishedError, queueHcsCost } from "./jobs/ledger-costs.ts";
 import { dbPnlDailyDeps, runPnlDaily } from "./jobs/pnl-daily.ts";
 import { dbAllowanceStore, runAllowanceWatch } from "./jobs/allowances.ts";
+import { dbHolderAlertDeps, formatHolderAlertsSummary, runHolderAlerts } from "./jobs/holder-alerts.ts";
 import { dbOutbox, runLedgerWriter, type LedgerWriterReport } from "./jobs/ledger-writer.ts";
 import { buildReport, formatReport } from "./jobs/report.ts";
 import { runSnapshotJob } from "./jobs/snapshot.ts";
@@ -127,6 +128,8 @@ const USAGE = `restaker-agent <command>
                                              shadow, never signs). Dry run unless --execute (DATABASE_URL, AGENT_ACCOUNT_ID;
                                              pulls also KMS_OPERATOR_KEY_ID)
   node-events [--period N] [--no-mirror]     store node events and open leaving suggestions for review (DATABASE_URL)
+  holder-alerts [--period N]                 compute and store each client's alerts for the period; no delivery
+                                             (DATABASE_URL)
   leaving [list [--all] | confirm|reject|clear <node> --reason TEXT --actor NAME]
                                              review leaving flags; only a confirmed flag excludes a node
   ops [--json]                               operator view: outbox, controls, leaving flags, audit and health
@@ -315,6 +318,11 @@ function daemonJobs(
     const s = await runNodeEventsJob({ archive, store: dbNodeEventStore(db), mirror });
     if (s.mirror.status === "failed") log.warn({ detail: s.mirror.detail }, "node-events mirror feed failed");
     return formatNodeEventsSummary(s);
+  };
+  jobs.holderAlerts = async () => {
+    const s = await runHolderAlerts(dbHolderAlertDeps(db, mirror, archive), { now: new Date() });
+    for (const e of s.errors) log.error(e, "holder alert failed");
+    return formatHolderAlertsSummary(s);
   };
   jobs.proposals = async () => {
     try {
@@ -779,6 +787,24 @@ export async function main(argv: string[]): Promise<number> {
         );
         process.stdout.write(`${formatNodeEventsSummary(summary)}\n`);
         return summary.mirror.status === "failed" ? 1 : 0;
+      } finally {
+        await conn.close();
+      }
+    }
+    case "holder-alerts": {
+      if (!config.databaseUrl) {
+        process.stderr.write("holder-alerts needs DATABASE_URL\n");
+        return 64;
+      }
+      const { values } = parseArgs({ args: rest, options: { period: { type: "string" } } });
+      const conn = createDb(config.databaseUrl);
+      try {
+        const s = await runHolderAlerts(
+          dbHolderAlertDeps(conn.db, buildMirror(log, config.mirrorSources), archive),
+          values.period ? { period: Number(values.period), now: new Date() } : { now: new Date() },
+        );
+        process.stdout.write(`${formatHolderAlertsSummary(s)}\n`);
+        return s.errors.length > 0 ? 1 : 0;
       } finally {
         await conn.close();
       }

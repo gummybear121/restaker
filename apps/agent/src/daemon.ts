@@ -145,6 +145,7 @@ export type JobName =
   | "reconcile"
   | "allowances"
   | "nodeEvents"
+  | "holderAlerts"
   | "proposals"
   | "m1Reserve"
   | "reserveMonitor"
@@ -234,6 +235,13 @@ export const SCHEDULE: readonly ScheduledJob[] = [
     afterSnapshot: true,
     idempotent: "events and leaving suggestions are stored once (node_events unique keys)",
     plan: "467 (scan, after snapshot) and 470 (hourly at :10)",
+  },
+  {
+    job: "holderAlerts",
+    at: [{ kind: "daily", atS: DETECT_OFFSET_S }],
+    afterSnapshot: true,
+    idempotent: "alerts stored once per (client, kind, period); state never moves back a period",
+    plan: "467 (scan-clients and notify, after snapshot; stored for the dashboard, no delivery yet) and 916 (alert affected clients at once)",
   },
   {
     job: "proposals",

@@ -260,6 +260,7 @@ describe("runDaemon schedule (simulated clock, fake jobs)", () => {
       "reconcile",
       "allowances",
       "nodeEvents",
+      "holderAlerts",
       "proposals",
       "m1Reserve",
       "reserveMonitor",
@@ -273,6 +274,7 @@ describe("runDaemon schedule (simulated clock, fake jobs)", () => {
       "capture",
       "shadowCheck",
       "nodeEvents",
+      "holderAlerts",
       "proposals",
     ]);
 
