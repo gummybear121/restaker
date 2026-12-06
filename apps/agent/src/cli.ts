@@ -23,6 +23,8 @@ import { loadConfig } from "./config.ts";
 import { runDaemon } from "./daemon.ts";
 import { formatCheck, runCheck } from "./jobs/check.ts";
 import { runAccountCrawl } from "./jobs/crawl-accounts.ts";
+import { accountIdHolderRef, dbReconcileStore, runReconcile, saltedHolderRef } from "./jobs/reconcile.ts";
+import { runReserveMonitor } from "./jobs/reserve-monitor.ts";
 import { importArchive } from "./jobs/db-import.ts";
 import { runHealth } from "./jobs/health.ts";
 import { queueHcsCost } from "./jobs/ledger-costs.ts";
@@ -53,6 +55,10 @@ const USAGE = `restaker-agent <command>
                                              V13 (b): request-rate ramp against one mirror source; stops at the first 429.
                                              {i} in --path becomes a counter, so each request misses the CDN cache
   db-import                                  copy every archived period into Postgres (DATABASE_URL)
+  reconcile                                  hourly: confirm, expire or close open proposals from the mirror (DATABASE_URL;
+                                             RESTAKER_NETWORK picks the mirror, default testnet; LEDGER_HOLDER_SALT hashes
+                                             opted-in holders)
+  reserve-monitor                            0.0.800 b, drain and projected 85M dates (base/stress); exit 1 on alert
   crawl-accounts --max-pages N | --all [--min-hbar 10000] [--out FILE]
                                              weekly crawl of accounts at or above the minimum, classified against today's
                                              snapshot; prints segment totals and stake per removed node_id. ~1,057 pages
@@ -193,6 +199,43 @@ export async function main(argv: string[]): Promise<number> {
         writer?.close();
         await conn.close();
       }
+    }
+    case "reconcile": {
+      if (!config.databaseUrl) {
+        process.stderr.write("reconcile needs DATABASE_URL\n");
+        return 64;
+      }
+      const network = process.env["RESTAKER_NETWORK"] === "mainnet" ? "mainnet" : "testnet";
+      const mirror =
+        network === "mainnet"
+          ? buildMirror(log, config.mirrorSources)
+          : new Mirror([publicMirror("testnet")]);
+      const salt = process.env["LEDGER_HOLDER_SALT"];
+      const conn = createDb(config.databaseUrl);
+      try {
+        const r = await runReconcile(
+          {
+            mirror,
+            store: dbReconcileStore(conn.db),
+            holderRef: salt ? saltedHolderRef(salt) : accountIdHolderRef,
+          },
+          { now: new Date() },
+        );
+        const conflict = r.closed.some((c) => c.result === "ledger-conflict");
+        log[conflict || r.errors.length > 0 || r.unexplained.length > 0 ? "warn" : "info"](
+          { network, ...r },
+          "reconcile",
+        );
+        return conflict ? 2 : 0;
+      } finally {
+        await conn.close();
+      }
+    }
+    case "reserve-monitor": {
+      const full = runReserveMonitor(archive, { now: new Date() });
+      const r = { ...full, rates: `${full.rates.base.length} days (base, stress) omitted` };
+      log[r.alert ? "fatal" : "info"](r, r.alert ? "ALERT: 0.0.800 reserve" : "0.0.800 reserve");
+      return r.alert ? 1 : 0;
     }
     case "crawl-accounts": {
       const { values } = parseArgs({
