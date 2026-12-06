@@ -37,6 +37,15 @@ import { formatCheck, runCheck } from "./jobs/check.ts";
 import { runAccountCrawl } from "./jobs/crawl-accounts.ts";
 import { accountIdHolderRef, dbReconcileStore, runReconcile, saltedHolderRef } from "./jobs/reconcile.ts";
 import { runReserveMonitor } from "./jobs/reserve-monitor.ts";
+import { dbScanSource, runSegmentStats, SegmentStatsError } from "./jobs/segment-stats.ts";
+import {
+  archiveSnapshots,
+  dbShadowProposals,
+  formatShadowReport,
+  runShadowCheck,
+  ShadowCheckError,
+  shadowReportJson,
+} from "./jobs/shadow-check.ts";
 import { dbPayoutTriggerStore, runPayoutKeeper } from "./jobs/payout-keeper.ts";
 import {
   dbProposalStore,
@@ -80,6 +89,10 @@ const USAGE = `restaker-agent <command>
                                              RESTAKER_NETWORK picks the mirror, default testnet; LEDGER_HOLDER_SALT hashes
                                              opted-in holders)
   reserve-monitor                            0.0.800 b, drain and projected 85M dates (base/stress); exit 1 on alert
+  shadow-check [--period N | --from N --to N] [--mode shadow|actual] [--out FILE] [--json]
+                                             proposals vs the next snapshots: buffer breaches, rate error (internal)
+  segment-stats --out FILE [--scan-id N] [--min-hbar N]
+                                             aggregate-only public segment numbers from the latest crawl
   crawl-accounts --max-pages N | --all [--min-hbar 10000] [--out FILE]
                                              weekly crawl of accounts at or above the minimum, classified against today's
                                              snapshot; prints segment totals and stake per removed node_id. ~1,057 pages
@@ -372,6 +385,89 @@ export async function main(argv: string[]): Promise<number> {
         return 0;
       } finally {
         sender.close();
+        await conn.close();
+      }
+    }
+    case "shadow-check": {
+      if (!config.databaseUrl) {
+        process.stderr.write("shadow-check needs DATABASE_URL\n");
+        return 64;
+      }
+      const { values } = parseArgs({
+        args: rest,
+        options: {
+          period: { type: "string" },
+          from: { type: "string" },
+          to: { type: "string" },
+          mode: { type: "string" },
+          out: { type: "string" },
+          json: { type: "boolean" },
+        },
+      });
+      if (values.mode !== undefined && values.mode !== "shadow" && values.mode !== "actual") {
+        process.stderr.write("--mode must be shadow or actual\n");
+        return 64;
+      }
+      const conn = createDb(config.databaseUrl);
+      try {
+        const report = await runShadowCheck(
+          { snapshots: archiveSnapshots(archive), proposals: dbShadowProposals(conn.db) },
+          {
+            ...(values.period ? { period: Number(values.period) } : {}),
+            ...(values.from ? { from: Number(values.from) } : {}),
+            ...(values.to ? { to: Number(values.to) } : {}),
+            ...(values.mode ? { mode: values.mode as "shadow" | "actual" } : {}),
+            ...(values.out ? { out: values.out } : {}),
+          },
+        );
+        process.stdout.write(
+          values.json ? `${shadowReportJson(report)}\n` : `${formatShadowReport(report)}\n`,
+        );
+        return report.breaches > 0 ? 1 : 0;
+      } catch (e) {
+        if (e instanceof ShadowCheckError) {
+          process.stderr.write(`shadow-check: ${e.message}\n`);
+          return 75;
+        }
+        throw e;
+      } finally {
+        await conn.close();
+      }
+    }
+    case "segment-stats": {
+      if (!config.databaseUrl) {
+        process.stderr.write("segment-stats needs DATABASE_URL\n");
+        return 64;
+      }
+      const { values } = parseArgs({
+        args: rest,
+        options: { out: { type: "string" }, "scan-id": { type: "string" }, "min-hbar": { type: "string" } },
+      });
+      if (!values.out) {
+        process.stderr.write("segment-stats needs --out FILE\n");
+        return 64;
+      }
+      const conn = createDb(config.databaseUrl);
+      try {
+        const stats = await runSegmentStats(
+          { archive, scans: dbScanSource(conn.db) },
+          {
+            out: values.out,
+            ...(values["scan-id"] ? { scanId: BigInt(values["scan-id"]) } : {}),
+            ...(values["min-hbar"]
+              ? { crawlThresholdTinybar: BigInt(values["min-hbar"]) * 100_000_000n }
+              : {}),
+          },
+        );
+        log.info({ out: values.out, period: stats.period }, "segment-stats written");
+        return 0;
+      } catch (e) {
+        if (e instanceof SegmentStatsError || e instanceof StaleSnapshotError) {
+          process.stderr.write(`segment-stats: ${e.message}\n`);
+          return 75;
+        }
+        throw e;
+      } finally {
         await conn.close();
       }
     }
