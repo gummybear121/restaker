@@ -3,7 +3,15 @@
 import { useState } from "react";
 import { displayApr, displayWholeHbar, formatHbar, periodDate } from "@restaker/core";
 import type { Challenge, Dashboard, Session, SignMessage } from "../../lib/dashboard.ts";
-import { completeSignIn, fetchDashboard, requestChallenge } from "../../lib/dashboard.ts";
+import {
+  acknowledgeAlert,
+  alertFacts,
+  completeSignIn,
+  fetchDashboard,
+  isUrgent,
+  requestChallenge,
+  sortAlerts,
+} from "../../lib/dashboard.ts";
 import { ACCOUNT_ID } from "../../lib/format.ts";
 
 const NETWORK = process.env["NEXT_PUBLIC_RESTAKER_NETWORK"] === "mainnet" ? "mainnet" : "testnet";
@@ -32,6 +40,8 @@ export function DashboardPanel({ signMessage }: Props) {
   const [session, setSession] = useState<Session | null>(null);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Row id of the alert being acknowledged. */
+  const [acking, setAcking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function getChallenge() {
@@ -76,6 +86,20 @@ export function DashboardPanel({ signMessage }: Props) {
     await load(res.data);
   }
 
+  async function acknowledge(id: string) {
+    if (!session) return;
+    setError(null);
+    setAcking(id);
+    const res = await acknowledgeAlert(session.token, id);
+    setAcking(null);
+    if (!res.ok) {
+      setError(res.message);
+      if (res.status === 401) signOut();
+      return;
+    }
+    await load(session);
+  }
+
   function signOut() {
     setSession(null);
     setDashboard(null);
@@ -105,7 +129,14 @@ export function DashboardPanel({ signMessage }: Props) {
             </p>
           )}
         </section>
-        {dashboard && <DashboardView d={dashboard} />}
+        {dashboard && (
+          <DashboardView
+            d={dashboard}
+            acking={acking}
+            busy={busy}
+            onAcknowledge={(id) => void acknowledge(id)}
+          />
+        )}
       </>
     );
   }
@@ -167,7 +198,15 @@ export function DashboardPanel({ signMessage }: Props) {
   );
 }
 
-function DashboardView({ d }: { d: Dashboard }) {
+interface ViewProps {
+  d: Dashboard;
+  /** Row id of the alert being acknowledged, if any. */
+  acking: string | null;
+  busy: boolean;
+  onAcknowledge: (id: string) => void;
+}
+
+function DashboardView({ d, acking, busy, onAcknowledge }: ViewProps) {
   return (
     <>
       <section className="panel" aria-labelledby="dash-account">
@@ -181,11 +220,73 @@ function DashboardView({ d }: { d: Dashboard }) {
               <dd>{d.status}</dd>
             </>
           )}
+          {d.consent && (
+            <>
+              <dt>Terms accepted</dt>
+              <dd>
+                version {d.consent.termsVersion} on {d.consent.ts} (residency declared:{" "}
+                {d.consent.residencyDeclared})
+              </dd>
+            </>
+          )}
           <dt>As of</dt>
           <dd>
             {d.asOf} (period {d.period})
           </dd>
         </dl>
+      </section>
+
+      <section className="panel" aria-labelledby="dash-alerts">
+        <h2 id="dash-alerts">Alerts</h2>
+        {d.alerts.length === 0 ? (
+          <p className="muted">No alerts in the last 90 days.</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Day</th>
+                  <th scope="col">Alert</th>
+                  <th scope="col">Facts</th>
+                  <th scope="col">Seen</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sortAlerts(d.alerts).map(({ id, acknowledgedAt, alert }) => (
+                  <tr key={id} className={isUrgent(alert.severity) ? "warn" : undefined}>
+                    <td className="nowrap">{periodDate(alert.period)}</td>
+                    <td>
+                      <span className="tag">{alert.severity}</span>
+                      <br />
+                      {alert.title}
+                    </td>
+                    <td>
+                      <dl>
+                        {alertFacts(alert).map((f, i) => (
+                          <Fact key={i} label={f.label} value={f.value} />
+                        ))}
+                      </dl>
+                    </td>
+                    <td>
+                      {acknowledgedAt ? (
+                        <span className="muted small">Acknowledged {acknowledgedAt}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => onAcknowledge(id)}
+                          disabled={busy || acking !== null}
+                        >
+                          {acking === id ? "Saving…" : "Acknowledge"}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       <section className="panel" aria-labelledby="dash-proposal">
@@ -307,42 +408,44 @@ function DashboardView({ d }: { d: Dashboard }) {
         )}
       </section>
 
-      {d.allowance !== undefined && (
-        <section className="panel" aria-labelledby="dash-allowance">
-          <h2 id="dash-allowance">Allowance</h2>
-          {d.allowance === null || d.allowance.cap === null ? (
-            <p className="muted">No allowance to Restaker on record.</p>
-          ) : (
-            <dl>
-              <dt>Approved to Restaker</dt>
-              <dd>{d.allowance.cap === 0n ? "0 (revoked)" : HBAR(d.allowance.cap)}</dd>
-              <dt>Next fee</dt>
-              <dd>
-                {d.allowance.nextFee
-                  ? `${HBAR(d.allowance.nextFee.fee)} for the days to ${periodDate(d.allowance.nextFee.pdTo)}`
-                  : "none due"}
-              </dd>
-            </dl>
-          )}
-        </section>
-      )}
+      <section className="panel" aria-labelledby="dash-allowance">
+        <h2 id="dash-allowance">Allowance</h2>
+        {d.allowance === null || (d.allowance.cap === null && d.allowance.nextFee === null) ? (
+          <p className="muted">No allowance to Restaker on record.</p>
+        ) : (
+          <dl>
+            <dt>Approved to Restaker</dt>
+            <dd>
+              {d.allowance.cap === null
+                ? "none seen"
+                : d.allowance.cap === 0n
+                  ? "0 (revoked)"
+                  : HBAR(d.allowance.cap)}
+            </dd>
+            <dt>Remaining</dt>
+            <dd>
+              {d.allowance.remaining === null
+                ? "not read yet"
+                : `${HBAR(d.allowance.remaining)}${d.allowance.seenAt ? `, as of ${d.allowance.seenAt}` : ""}`}
+            </dd>
+            <dt>Next fee</dt>
+            <dd>
+              {d.allowance.nextFee
+                ? `${HBAR(d.allowance.nextFee.fee)} for the days to ${periodDate(d.allowance.nextFee.pdTo)}`
+                : "none due"}
+            </dd>
+          </dl>
+        )}
+      </section>
+    </>
+  );
+}
 
-      {d.alerts !== undefined && (
-        <section className="panel" aria-labelledby="dash-alerts">
-          <h2 id="dash-alerts">Alerts</h2>
-          {d.alerts.length === 0 ? (
-            <p className="muted">No alerts in the last 90 days.</p>
-          ) : (
-            <ul>
-              {d.alerts.map((a) => (
-                <li key={a.id} className={a.severity === "critical" ? "error" : undefined}>
-                  {periodDate(a.period)}: {a.title}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
+function Fact({ label, value }: { label: string; value: string }) {
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
     </>
   );
 }

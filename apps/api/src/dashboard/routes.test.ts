@@ -6,14 +6,16 @@ import { registerAuthRoutes } from "../auth/routes.ts";
 import { issueSessionToken } from "../auth/session.ts";
 import { archivedAccountWithKey, ED25519_ACCOUNT, newEd25519, walletSign } from "../auth/test-support.ts";
 import type {
-  DashboardAllowance,
+  AcknowledgeResult,
+  DashboardAlertRecord,
   DashboardClient,
   DashboardExecution,
   DashboardFeeAssessment,
+  DashboardNextFee,
   DashboardProposal,
   DashboardStore,
 } from "./routes.ts";
-import { feeTotals, registerDashboardRoutes, sessionVerifier } from "./routes.ts";
+import { feeTotals, parseAlertId, registerDashboardRoutes, sessionVerifier } from "./routes.ts";
 
 const SECRET = Buffer.from("test-session-secret-0123456789abcdef", "utf8");
 // 2026-12-06 is period 20793.
@@ -29,8 +31,8 @@ interface Rows {
   proposals: DashboardProposal[];
   executions: DashboardExecution[];
   fees: DashboardFeeAssessment[];
-  allowances: DashboardAllowance[];
-  alerts: HolderAlert[];
+  nextFees: DashboardNextFee[];
+  alerts: DashboardAlertRecord[];
 }
 
 function memoryStore(rows: Rows, asked: string[] = []): DashboardStore {
@@ -45,21 +47,27 @@ function memoryStore(rows: Rows, asked: string[] = []): DashboardStore {
     },
     async recentExecutions(id, q) {
       asked.push(id);
-      return rows.executions
-        .filter((e) => e.accountId === id && e.pd >= q.fromPd && e.pd <= q.toPd)
-        .slice(0, q.limit);
+      return rows.executions.filter((e) => e.accountId === id && e.pd >= q.sincePd).slice(0, q.limit);
     },
     async feeAssessments(id, q) {
       asked.push(id);
-      return rows.fees.filter((f) => f.accountId === id && f.pdTo >= q.fromPd && f.pdFrom <= q.toPd);
+      return rows.fees.filter((f) => f.accountId === id && f.pdTo >= q.sincePd);
     },
-    async allowance(id) {
+    async nextFee(id) {
       asked.push(id);
-      return rows.allowances.find((a) => a.accountId === id);
+      return rows.nextFees.find((n) => n.accountId === id);
     },
-    async recentAlerts(id) {
+    async alerts(id, q) {
       asked.push(id);
-      return rows.alerts.filter((a) => a.accountId === id);
+      return rows.alerts.filter((a) => a.accountId === id && a.alert.period >= q.sincePd).slice(0, q.limit);
+    },
+    async acknowledgeAlert(id, alertId, at): Promise<AcknowledgeResult> {
+      asked.push(id);
+      const row = rows.alerts.find((a) => a.id === alertId && a.accountId === id);
+      if (!row) return "not-found";
+      if (row.acknowledgedAt) return "already";
+      row.acknowledgedAt = at;
+      return "acknowledged";
     },
   };
 }
@@ -141,12 +149,37 @@ const alertOf = (accountId: string, nodeId = 9): HolderAlert => ({
   },
 });
 
+const record = (accountId: string, id: bigint, alert: HolderAlert): DashboardAlertRecord => ({
+  accountId,
+  id,
+  acknowledgedAt: null,
+  alert,
+});
+
+const client = (accountId: string, over: Partial<DashboardClient> = {}): DashboardClient => ({
+  accountId,
+  tier: "paid",
+  status: "active",
+  allowanceCap: 300_000_000_000n,
+  allowanceRemaining: 276_000_150_000n,
+  allowanceSeenAt: new Date("2026-12-06T00:30:00.000Z"),
+  consent: { termsVersion: "2026-12", residencyDeclared: "CH", ts: new Date("2026-11-01T09:00:00.000Z") },
+  ...over,
+});
+
 /** Two accounts, each with every kind of row. */
 function twoAccounts(): Rows {
   return {
     clients: [
-      { accountId: A, tier: "paid", status: "active" },
-      { accountId: B, tier: "free", status: "onboarding" },
+      client(A),
+      client(B, {
+        tier: "free",
+        status: "onboarding",
+        allowanceCap: 0n,
+        allowanceRemaining: null,
+        allowanceSeenAt: null,
+        consent: null,
+      }),
     ],
     proposals: [proposal(A), proposal(B, { toNode: 21, stake: 7n * HBAR })],
     executions: [
@@ -166,15 +199,8 @@ function twoAccounts(): Rows {
       }),
       fee(B, 1, { fee: 5n }),
     ],
-    allowances: [
-      {
-        accountId: A,
-        cap: 300_000_000_000n,
-        nextFee: { assessmentId: fee(A, 2).id, fee: 23_999_850_000n, pdTo: PD - 29 },
-      },
-      { accountId: B, cap: 0n, nextFee: null },
-    ],
-    alerts: [alertOf(A), alertOf(B, 77)],
+    nextFees: [{ accountId: A, assessmentId: fee(A, 2).id, fee: 23_999_850_000n, pdTo: PD - 29 }],
+    alerts: [record(A, 11n, alertOf(A)), record(B, 12n, alertOf(B, 77))],
   };
 }
 
@@ -284,6 +310,7 @@ describe("GET /v1/me/dashboard content", () => {
       period: PD,
       tier: "paid",
       status: "active",
+      consent: { termsVersion: "2026-12", residencyDeclared: "CH", ts: "2026-11-01T09:00:00.000Z" },
       proposal: {
         id: p.id,
         pd: PD,
@@ -359,28 +386,46 @@ describe("GET /v1/me/dashboard content", () => {
       },
       allowance: {
         cap: "300000000000",
+        remaining: "276000150000",
+        seenAt: "2026-12-06T00:30:00.000Z",
         nextFee: { assessmentId: `fee_assessed:${A}:2026-2`, fee: "23999850000", pdTo: PD - 29 },
       },
       alerts: [
         {
-          id: `node-removed:${A}:${PD}`,
-          accountId: A,
-          kind: "node-removed",
-          severity: "critical",
-          period: PD,
-          title: "Your node left the network",
-          facts: {
-            nodeId: 9,
-            nodeAccountId: "0.0.12",
-            lastSeenPeriod: PD - 1,
-            stakeHbar: "2000000",
-            networkRate: "4967",
-            dailyLoss: "9934000000",
-            pendingRewardForfeited: "1234567890123",
+          id: "11",
+          acknowledgedAt: null,
+          alert: {
+            id: `node-removed:${A}:${PD}`,
+            accountId: A,
+            kind: "node-removed",
+            severity: "critical",
+            period: PD,
+            title: "Your node left the network",
+            facts: {
+              nodeId: 9,
+              nodeAccountId: "0.0.12",
+              lastSeenPeriod: PD - 1,
+              stakeHbar: "2000000",
+              networkRate: "4967",
+              dailyLoss: "9934000000",
+              pendingRewardForfeited: "1234567890123",
+            },
           },
         },
       ],
     });
+  });
+
+  it("never sends the consent's IP country, even if the store passes one through", async () => {
+    const rows = twoAccounts();
+    const leaky = client(A);
+    rows.clients = [
+      { ...leaky, consent: { ...leaky.consent, ipCountry: "PL" } as DashboardClient["consent"] },
+    ];
+    const res = await get(server(memoryStore(rows)), { authorization: `Bearer ${tokenFor(A)}` });
+    expect(res.json()).toMatchObject({ consent: { termsVersion: "2026-12", residencyDeclared: "CH" } });
+    expect(res.body).not.toContain("ipCountry");
+    expect(res.body).not.toContain('"PL"');
   });
 
   it("never returns another account's data: each session sees only its own rows", async () => {
@@ -399,8 +444,9 @@ describe("GET /v1/me/dashboard content", () => {
       proposal: { toNode: 21, stake: "700000000" },
       executions: [{ path: "manual", pd: PD - 5 }],
       fees: { assessed: "5", collected: "0", unpaid: "5" },
-      allowance: { cap: "0", nextFee: null },
-      alerts: [{ facts: { nodeId: 77 } }],
+      consent: null,
+      allowance: { cap: "0", remaining: null, seenAt: null, nextFee: null },
+      alerts: [{ id: "12", acknowledgedAt: null, alert: { facts: { nodeId: 77 } } }],
     });
   });
 
@@ -411,18 +457,20 @@ describe("GET /v1/me/dashboard content", () => {
       currentProposal: async () => proposal(B),
       recentExecutions: async () => rows.executions,
       feeAssessments: async () => rows.fees,
-      allowance: async () => rows.allowances[1],
-      recentAlerts: async () => rows.alerts,
+      nextFee: async () => ({ accountId: B, assessmentId: "x", fee: 5n, pdTo: PD }),
+      // Row 13 is filed under A but carries B's alert: dropped as well.
+      alerts: async () => [...rows.alerts, record(A, 13n, alertOf(B))],
+      acknowledgeAlert: async () => "not-found",
     };
     const res = await get(server(leaky), { authorization: `Bearer ${tokenFor(A)}` });
     expect(res.statusCode).toBe(200);
     expect(res.body).not.toContain(B);
     expect(res.body).not.toContain("0_0_10928850");
     const body = res.json<{ executions: unknown[]; fees: { assessments: unknown[] }; alerts: unknown[] }>();
-    expect(body).toMatchObject({ tier: null, status: null, proposal: null, allowance: null });
+    expect(body).toMatchObject({ tier: null, status: null, consent: null, proposal: null, allowance: null });
     expect(body.executions).toHaveLength(2);
     expect(body.fees.assessments).toHaveLength(2);
-    expect(body.alerts).toHaveLength(1);
+    expect(body.alerts).toEqual([expect.objectContaining({ id: "11" })]);
   });
 
   it("shows an account with no client row as tier null and empty lists", async () => {
@@ -436,6 +484,7 @@ describe("GET /v1/me/dashboard content", () => {
       period: PD,
       tier: null,
       status: null,
+      consent: null,
       proposal: null,
       executions: [],
       fees: { assessed: "0", collected: "0", unpaid: "0", assessments: [] },
@@ -444,18 +493,17 @@ describe("GET /v1/me/dashboard content", () => {
     });
   });
 
-  it("leaves out allowance and alerts when the store has no such reads", async () => {
-    const full = memoryStore(twoAccounts());
-    const store: DashboardStore = {
-      client: full.client,
-      currentProposal: full.currentProposal,
-      recentExecutions: full.recentExecutions,
-      feeAssessments: full.feeAssessments,
-    };
-    const body = (await get(server(store), { authorization: `Bearer ${tokenFor(A)}` })).json<object>();
-    expect(body).not.toHaveProperty("allowance");
-    expect(body).not.toHaveProperty("alerts");
-    expect(body).toMatchObject({ tier: "paid", fees: { assessed: "47999700000" } });
+  it("shows a client never seen by the allowance watcher with null remaining and seenAt", async () => {
+    const rows = twoAccounts();
+    rows.clients = [client(A, { allowanceCap: null, allowanceRemaining: null, allowanceSeenAt: null })];
+    rows.nextFees = [];
+    const body = (
+      await get(server(memoryStore(rows)), { authorization: `Bearer ${tokenFor(A)}` })
+    ).json<object>();
+    expect(body).toMatchObject({
+      tier: "paid",
+      allowance: { cap: null, remaining: null, seenAt: null, nextFee: null },
+    });
   });
 
   it("marks the proposal not signable after 23:45 UTC, once expired, and hides closed proposals", async () => {
@@ -479,7 +527,7 @@ describe("GET /v1/me/dashboard content", () => {
     expect(await at("2026-12-06T13:00:00.000Z", proposal(A, { state: "executed" }))).toBeNull();
   });
 
-  it("asks the store for 90 days of executions and 365 days of fees", async () => {
+  it("asks the store for 90 days of executions and alerts and 365 days of fees", async () => {
     const seen: unknown[] = [];
     const full = memoryStore(twoAccounts());
     const store: DashboardStore = {
@@ -492,11 +540,16 @@ describe("GET /v1/me/dashboard content", () => {
         seen.push(["fees", q]);
         return full.feeAssessments(id, q);
       },
+      alerts: async (id, q) => {
+        seen.push(["alerts", q]);
+        return full.alerts(id, q);
+      },
     };
     await get(server(store), { authorization: `Bearer ${tokenFor(A)}` });
     expect(seen).toEqual([
-      ["executions", { fromPd: PD - 90, toPd: PD, limit: 20 }],
-      ["fees", { fromPd: PD - 365, toPd: PD }],
+      ["executions", { sincePd: PD - 90, limit: 20 }],
+      ["fees", { sincePd: PD - 365 }],
+      ["alerts", { sincePd: PD - 90, limit: 50 }],
     ]);
   });
 
@@ -510,6 +563,90 @@ describe("GET /v1/me/dashboard content", () => {
     const res = await get(server(store), { authorization: `Bearer ${tokenFor(A)}` });
     expect(res.statusCode).toBe(503);
     expect(res.json()).toEqual({ error: "state_unavailable" });
+  });
+});
+
+const ack = (app: ReturnType<typeof server>, id: string, headers: Record<string, string> = {}) =>
+  app.inject({ method: "POST", url: `/v1/me/alerts/${id}/ack`, headers });
+
+describe("POST /v1/me/alerts/:id/ack", () => {
+  it("answers 401 without a valid session and touches nothing", async () => {
+    const asked: string[] = [];
+    const rows = twoAccounts();
+    const app = server(memoryStore(rows, asked));
+    const none = await ack(app, "11");
+    expect(none.statusCode).toBe(401);
+    expect(none.headers["cache-control"]).toBe("no-store");
+    expect(none.headers["www-authenticate"]).toMatch(/^Bearer /);
+    const expired = tokenFor(A, new Date(T0.getTime() - 13 * 3_600_000));
+    const bad = await ack(app, "11", { authorization: `Bearer ${expired}` });
+    expect(bad.statusCode).toBe(401);
+    expect(bad.json()).toMatchObject({ error: "token_expired" });
+    expect(asked).toEqual([]);
+    expect(rows.alerts[0]?.acknowledgedAt).toBeNull();
+  });
+
+  it("acknowledges the session account's alert once, then says it already was", async () => {
+    const rows = twoAccounts();
+    const app = server(memoryStore(rows));
+    const auth = { authorization: `Bearer ${tokenFor(A)}` };
+    const first = await ack(app, "11", auth);
+    expect(first.statusCode).toBe(200);
+    expect(first.headers["cache-control"]).toBe("no-store");
+    expect(first.json()).toEqual({ status: "acknowledged" });
+    expect(rows.alerts[0]?.acknowledgedAt).toEqual(T0);
+    const again = await ack(app, "11", auth);
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toEqual({ status: "already" });
+    const dash = await get(app, auth);
+    expect(dash.json()).toMatchObject({ alerts: [{ id: "11", acknowledgedAt: T0.toISOString() }] });
+  });
+
+  it("answers 404 for another account's alert id and leaves it unacknowledged", async () => {
+    const asked: string[] = [];
+    const rows = twoAccounts();
+    const res = await ack(server(memoryStore(rows, asked)), "12", { authorization: `Bearer ${tokenFor(A)}` });
+    expect(res.statusCode).toBe(404);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.json()).toMatchObject({ error: "not_found" });
+    expect(res.body).not.toContain(B);
+    expect(asked).toEqual([A]);
+    expect(rows.alerts.find((a) => a.id === 12n)?.acknowledgedAt).toBeNull();
+  });
+
+  it("answers 404 for ids that cannot name an alert, without asking the store", async () => {
+    const asked: string[] = [];
+    const app = server(memoryStore(twoAccounts(), asked));
+    const auth = { authorization: `Bearer ${tokenFor(A)}` };
+    for (const id of ["0", "-1", "011", "1.5", "abc", "1e3", "9223372036854775808", "99999999999999999999"]) {
+      const res = await ack(app, encodeURIComponent(id), auth);
+      expect(res.statusCode, id).toBe(404);
+    }
+    expect((await ack(app, "404", auth)).statusCode).toBe(404);
+    expect(asked).toEqual([A]);
+  });
+
+  it("answers 503 when the store fails", async () => {
+    const store: DashboardStore = {
+      ...memoryStore(twoAccounts()),
+      acknowledgeAlert: async () => {
+        throw new Error("connection refused");
+      },
+    };
+    const res = await ack(server(store), "11", { authorization: `Bearer ${tokenFor(A)}` });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ error: "state_unavailable" });
+  });
+});
+
+describe("parseAlertId", () => {
+  it("accepts positive int8 decimals only", () => {
+    expect(parseAlertId("1")).toBe(1n);
+    expect(parseAlertId("9223372036854775807")).toBe(9_223_372_036_854_775_807n);
+    expect(parseAlertId("9223372036854775808")).toBeUndefined();
+    expect(parseAlertId("0")).toBeUndefined();
+    expect(parseAlertId("01")).toBeUndefined();
+    expect(parseAlertId(" 1")).toBeUndefined();
   });
 });
 

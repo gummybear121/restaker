@@ -1,127 +1,31 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { HolderAlert } from "@restaker/core";
 import type {
-  AllowanceWatchRow,
   Db,
-  ExecutionRecord,
-  FeeAssessmentRow,
-  FeeCollectionRow,
+  HolderClient,
+  HolderExecution,
+  HolderFeeAssessment,
   NextFee,
   ProposalRow,
+  StoredHolderAlert,
 } from "@restaker/db";
-import { clients, createDb, executions, feeAssessments, feeCollections, proposals } from "@restaker/db";
-// Not exported by @restaker/db; the migrations the packages/db tests apply.
-import { migrateDatabase } from "../../../../packages/db/src/migrate.ts";
+import {
+  clients,
+  consents,
+  createDb,
+  executions,
+  feeAssessments,
+  feeCollections,
+  migrateDatabase,
+  proposals,
+  recordHolderAlerts,
+} from "@restaker/db";
 import type { DashboardDbQueries } from "./db-store.ts";
-import { calendarMonth, createDbDashboardStore, monthsBetween } from "./db-store.ts";
+import { createDbDashboardStore } from "./db-store.ts";
 
 const HBAR = 100_000_000n;
 const SHA = (n: number) => n.toString(16).padStart(64, "0");
-
-describe("calendar months", () => {
-  it("are the UTC months around a period", () => {
-    // 2026-12-06 is period 20793; December 2026 is 20788..20818.
-    expect(calendarMonth(20793)).toEqual({ from: 20788, to: 20818 });
-    expect(calendarMonth(20788)).toEqual({ from: 20788, to: 20818 });
-    // February 2028 has 29 days.
-    const feb = calendarMonth(Date.UTC(2028, 1, 15) / 86_400_000);
-    expect(feb.to - feb.from + 1).toBe(29);
-  });
-
-  it("cover a 365-day window with 13 months, newest first", () => {
-    const months = monthsBetween(20793 - 365, 20793);
-    expect(months).toHaveLength(13);
-    expect(months[0]).toEqual({ from: 20788, to: 20818 });
-    expect(months.at(-1)).toEqual(calendarMonth(20793 - 365));
-    for (let i = 1; i < months.length; i++) expect(months[i]?.to).toBe((months[i - 1]?.from ?? 0) - 1);
-  });
-});
-
-/**
- * In-memory tables, read by fakes of the packages/db queries with the same filters and order as the
- * SQL (see allowance-store, controls, payout-store, reconcile-store, shadow-store and fee-store).
- */
-interface Tables {
-  clients: (AllowanceWatchRow & { consented: boolean })[];
-  proposals: ProposalRow[];
-  executions: Map<string, ExecutionRecord>;
-  assessments: FeeAssessmentRow[];
-  collections: FeeCollectionRow[];
-}
-
-function fakeQueries(t: Tables): DashboardDbQueries {
-  const byId = <T extends { accountId: string }>(a: T, b: T) => (a.accountId < b.accountId ? -1 : 1);
-  return {
-    allowanceWatchClients: async () =>
-      t.clients
-        .filter(
-          (c) =>
-            (c.tier === "paid" && c.status !== "offboarded" && c.walletKind !== "ledger") ||
-            (c.allowanceCap ?? 0n) > 0n,
-        )
-        .map(({ consented: _c, ...row }) => row)
-        .sort(byId),
-    proposalCandidates: async () =>
-      t.clients
-        .filter((c) => c.consented && (c.status === "onboarding" || c.status === "active"))
-        .map((c) => ({
-          accountId: c.accountId,
-          tier: c.tier,
-          status: c.status as "onboarding" | "active",
-          termsVersion: "2026-12",
-          residencyDeclared: "CH",
-          ipCountry: null,
-          consentAt: new Date(0),
-          lastMovePeriod: null,
-        })),
-    payoutKeeperClients: async () =>
-      t.clients
-        .filter((c) => c.status === "active" || c.status === "paused")
-        .map((c) => ({ accountId: c.accountId, tier: c.tier }))
-        .sort(byId),
-    listOpenProposals: async () =>
-      t.proposals
-        .filter((p) => p.state === "open" || p.state === "signed")
-        .sort((a, b) => a.pd - b.pd || (a.id < b.id ? -1 : 1))
-        .map((p) => ({
-          id: p.id,
-          pd: p.pd,
-          accountId: p.accountId,
-          fromNode: p.fromNode,
-          toNode: p.toNode,
-          state: p.state as "open" | "signed",
-          expiresAt: p.expiresAt,
-          optHashInLedger: true,
-        })),
-    proposalsOpenOrFor: async (_db, pd) => t.proposals.filter((p) => p.state === "open" || p.pd === pd),
-    shadowProposals: async (_db, from, to) =>
-      t.proposals
-        .filter((p) => p.pd >= from && p.pd <= to)
-        .sort((a, b) => a.pd - b.pd || (a.accountId < b.accountId ? -1 : 1))
-        .map(({ expiresAt: _e, ...row }) => row),
-    getExecution: async (_db, id) => t.executions.get(id),
-    feeAssessmentForMonth: async (_db, accountId, month) =>
-      t.assessments.find((a) => a.accountId === accountId && a.pdFrom <= month.to && a.pdTo >= month.from),
-    getFeeCollection: async (_db, id) => t.collections.find((c) => c.assessmentId === id),
-    nextFees: async (_db, ids) => {
-      const out = new Map<string, NextFee>();
-      const unpaid = t.assessments
-        .filter(
-          (a) =>
-            ids.includes(a.accountId) &&
-            a.fee > 0n &&
-            !t.collections.some((c) => c.assessmentId === a.id && c.result === "SUCCESS"),
-        )
-        .sort((a, b) => b.pdTo - a.pdTo);
-      for (const a of unpaid) {
-        if (!out.has(a.accountId)) out.set(a.accountId, { assessmentId: a.id, fee: a.fee, pdTo: a.pdTo });
-      }
-      return out;
-    },
-  };
-}
-
 const A = "0.0.1001";
-const B = "0.0.1002";
 const PD = 20793;
 
 function proposalRow(accountId: string, pd: number, over: Partial<ProposalRow> = {}): ProposalRow {
@@ -144,154 +48,187 @@ function proposalRow(accountId: string, pd: number, over: Partial<ProposalRow> =
   };
 }
 
-function assessment(accountId: string, month: { from: number; to: number }, fee: bigint): FeeAssessmentRow {
-  return {
-    id: `fee_assessed:${accountId}:${month.from}`,
-    accountId,
-    pdFrom: month.from,
-    pdTo: month.to,
-    extra: fee * 6n,
-    forfeitNet: 0n,
-    fee,
-    basisHashes: [SHA(1)],
-  };
-}
-
-function tables(): Tables {
-  const nov = calendarMonth(PD - 30);
-  const oct = calendarMonth(PD - 60);
-  const executed = proposalRow(A, PD - 10);
-  const failed = proposalRow(A, PD - 5, { state: "failed" });
-  const expired = proposalRow(A, PD - 4, { state: "expired" });
-  const other = proposalRow(B, PD - 3);
-  return {
-    clients: [
-      {
-        accountId: A,
-        tier: "paid",
-        walletKind: "hashpack",
-        status: "active",
-        allowanceCap: 300n * HBAR,
-        optHashInLedger: true,
-        consented: true,
-      },
-      {
-        accountId: B,
-        tier: "free",
-        walletKind: "kabila",
-        status: "onboarding",
-        allowanceCap: null,
-        optHashInLedger: true,
-        consented: true,
-      },
-      {
-        accountId: "0.0.1003",
-        tier: "free",
-        walletKind: "ledger",
-        status: "paused",
-        allowanceCap: null,
-        optHashInLedger: true,
-        consented: false,
-      },
-      {
-        accountId: "0.0.1004",
-        tier: "free",
-        walletKind: "manual",
-        status: "offboarded",
-        allowanceCap: null,
-        optHashInLedger: true,
-        consented: false,
-      },
-    ],
-    proposals: [
-      executed,
-      failed,
-      expired,
-      other,
-      proposalRow(A, PD - 1, { state: "signed" }),
-      proposalRow(A, PD, { state: "open", toNode: 35 }),
-      proposalRow(B, PD, { state: "open", toNode: 21 }),
-    ],
-    executions: new Map<string, ExecutionRecord>([
-      [executed.id, { txId: `${A}-1-1`, result: "SUCCESS", confirmedPd: PD - 10, path: "direct" }],
-      [
-        failed.id,
-        { txId: `${A}-2-2`, result: "INSUFFICIENT_PAYER_BALANCE", confirmedPd: null, path: "direct" },
-      ],
-      [other.id, { txId: `${B}-3-3`, result: "SUCCESS", confirmedPd: PD - 3, path: "manual" }],
-    ]),
-    assessments: [assessment(A, oct, 10n * HBAR), assessment(A, nov, 12n * HBAR), assessment(B, nov, 1n)],
-    collections: [
-      {
-        assessmentId: assessment(A, oct, 10n * HBAR).id,
-        txId: "0.0.9-1-1",
-        amount: 10n * HBAR,
-        method: "allowance",
-        result: "SUCCESS",
-      },
-    ],
-  };
-}
+const alertOf = (accountId: string, pd: number, nodeId = 9): HolderAlert => ({
+  id: `node-removed:${accountId}:${pd}`,
+  accountId,
+  kind: "node-removed",
+  severity: "critical",
+  period: pd,
+  title: "Your node left the network",
+  facts: {
+    nodeId,
+    nodeAccountId: "0.0.12",
+    lastSeenPeriod: pd - 1,
+    stakeHbar: 2_000_000n,
+    networkRate: 4_967n,
+    dailyLoss: 9_934_000_000n,
+    pendingRewardForfeited: 1_234_567_890_123n,
+  },
+});
 
 const noDb = {} as Db;
 
-describe("createDbDashboardStore over packages/db queries", () => {
-  it("reads the tier and status from whichever client list has the account", async () => {
-    const store = createDbDashboardStore(noDb, fakeQueries(tables()));
-    expect(await store.client(A)).toEqual({ accountId: A, tier: "paid", status: "active" });
-    expect(await store.client(B)).toEqual({ accountId: B, tier: "free", status: "onboarding" });
-    // Paused free client with no current consent: only payoutKeeperClients lists it, without a status.
-    expect(await store.client("0.0.1003")).toEqual({ accountId: "0.0.1003", tier: "free", status: null });
-    // An offboarded free client is in none of the lists (gap: no client-by-account read).
-    expect(await store.client("0.0.1004")).toBeUndefined();
-    expect(await store.client("0.0.9999")).toBeUndefined();
-  });
+/** Fakes of the packages/db reads that record their arguments (the SQL is tested in packages/db). */
+function fakeQueries(calls: unknown[][]): DashboardDbQueries {
+  const client: HolderClient = {
+    accountId: A,
+    tier: "paid",
+    status: "paused",
+    walletKind: "hashpack",
+    allowanceCap: 300n * HBAR,
+    allowanceRemaining: 276n * HBAR,
+    allowanceSeenAt: new Date("2026-12-06T00:30:00Z"),
+    optHashInLedger: true,
+    consent: {
+      id: 7n,
+      termsVersion: "2026-11",
+      disclosureHash: "cd".repeat(32),
+      residencyDeclared: "PL",
+      ipCountry: "PL",
+      ts: new Date("2026-11-20T10:00:00Z"),
+    },
+  };
+  const execution: HolderExecution = {
+    ...proposalRow(A, PD - 3),
+    proposalId: proposalRow(A, PD - 3).id,
+    txId: `${A}-1-1`,
+    result: "SUCCESS",
+    confirmedPd: PD - 3,
+    path: "direct",
+  };
+  const assessment: HolderFeeAssessment = {
+    id: `fee_assessed:${A}:2026-11`,
+    accountId: A,
+    pdFrom: PD - 35,
+    pdTo: PD - 6,
+    extra: 60n * HBAR,
+    forfeitNet: 0n,
+    fee: 10n * HBAR,
+    basisHashes: [SHA(1)],
+    collection: { txId: "0.0.9-1-1", amount: 10n * HBAR, method: "allowance", result: "SUCCESS" },
+  };
+  const stored: StoredHolderAlert<HolderAlert> = {
+    id: 41n,
+    accountId: A,
+    kind: "node-removed",
+    severity: "critical",
+    pd: PD,
+    payload: alertOf(A, PD),
+    createdAt: new Date("2026-12-06T01:00:00Z"),
+    acknowledgedAt: null,
+  };
+  return {
+    clientByAccount: async (_db, id) => {
+      calls.push(["clientByAccount", id]);
+      return id === A ? client : undefined;
+    },
+    openProposalFor: async (_db, id) => {
+      calls.push(["openProposalFor", id]);
+      return id === A ? proposalRow(A, PD, { state: "open", toNode: 35 }) : undefined;
+    },
+    executionsFor: async (_db, id, sincePd, limit) => {
+      calls.push(["executionsFor", id, sincePd, limit]);
+      return id === A ? [execution] : [];
+    },
+    feeAssessmentsFor: async (_db, id, sincePd) => {
+      calls.push(["feeAssessmentsFor", id, sincePd]);
+      return id === A ? [assessment, { ...assessment, id: "x", collection: null }] : [];
+    },
+    nextFees: async (_db, ids) => {
+      calls.push(["nextFees", ids]);
+      const out = new Map<string, NextFee>();
+      if (ids.includes(A)) out.set(A, { assessmentId: "x", fee: 12n * HBAR, pdTo: PD - 6 });
+      return out;
+    },
+    holderAlertsFor: async <P>(_db: unknown, id: string, q: unknown) => {
+      calls.push(["holderAlertsFor", id, q]);
+      return (id === A ? [stored] : []) as unknown as StoredHolderAlert<P>[];
+    },
+    acknowledgeHolderAlert: async (_db, id, alertId, at) => {
+      calls.push(["acknowledgeHolderAlert", id, alertId, at]);
+      return id === A && alertId === 41n ? "acknowledged" : "not-found";
+    },
+  };
+}
 
-  it("returns the account's newest open or signed proposal with every column", async () => {
-    const t = tables();
-    const store = createDbDashboardStore(noDb, fakeQueries(t));
-    const p = await store.currentProposal(A);
-    expect(p).toEqual({ ...proposalRow(A, PD, { state: "open", toNode: 35 }), accountId: A });
-    expect((await store.currentProposal(B))?.toNode).toBe(21);
-    expect(await store.currentProposal("0.0.1003")).toBeUndefined();
-  });
-
-  it("lists the account's executions newest first, skipping proposals without one", async () => {
-    const store = createDbDashboardStore(noDb, fakeQueries(tables()));
-    const rows = await store.recentExecutions(A, { fromPd: PD - 90, toPd: PD, limit: 20 });
-    expect(rows.map((r) => [r.pd, r.state, r.result, r.accountId])).toEqual([
-      [PD - 5, "failed", "INSUFFICIENT_PAYER_BALANCE", A],
-      [PD - 10, "executed", "SUCCESS", A],
-    ]);
-    expect(await store.recentExecutions(A, { fromPd: PD - 90, toPd: PD, limit: 1 })).toHaveLength(1);
-    expect(await store.recentExecutions(A, { fromPd: PD - 7, toPd: PD, limit: 20 })).toHaveLength(1);
-    const b = await store.recentExecutions(B, { fromPd: PD - 90, toPd: PD, limit: 20 });
-    expect(b.map((r) => [r.accountId, r.path])).toEqual([[B, "manual"]]);
-  });
-
-  it("lists the account's assessments with their collections, newest first", async () => {
-    const store = createDbDashboardStore(noDb, fakeQueries(tables()));
-    const rows = await store.feeAssessments(A, { fromPd: PD - 365, toPd: PD });
-    expect(rows.map((r) => [r.accountId, r.fee, r.collection?.result ?? null])).toEqual([
-      [A, 12n * HBAR, null],
-      [A, 10n * HBAR, "SUCCESS"],
-    ]);
-    expect((await store.feeAssessments(B, { fromPd: PD - 365, toPd: PD })).map((r) => r.fee)).toEqual([1n]);
-    expect(await store.feeAssessments(A, { fromPd: PD - 5, toPd: PD })).toEqual([]);
-  });
-
-  it("reports the allowance cap and the next fee for watched clients only", async () => {
-    const store = createDbDashboardStore(noDb, fakeQueries(tables()));
-    expect(await store.allowance?.(A)).toEqual({
+describe("createDbDashboardStore over the packages/db per-account reads", () => {
+  it("maps the client with its allowance and consent, never the IP country", async () => {
+    const calls: unknown[][] = [];
+    const store = createDbDashboardStore(noDb, fakeQueries(calls));
+    expect(await store.client(A)).toEqual({
       accountId: A,
-      cap: 300n * HBAR,
-      nextFee: {
-        assessmentId: `fee_assessed:${A}:${calendarMonth(PD - 30).from}`,
-        fee: 12n * HBAR,
-        pdTo: calendarMonth(PD - 30).to,
-      },
+      tier: "paid",
+      status: "paused",
+      allowanceCap: 300n * HBAR,
+      allowanceRemaining: 276n * HBAR,
+      allowanceSeenAt: new Date("2026-12-06T00:30:00Z"),
+      consent: { termsVersion: "2026-11", residencyDeclared: "PL", ts: new Date("2026-11-20T10:00:00Z") },
     });
-    expect(await store.allowance?.(B)).toBeUndefined();
+    expect(await store.client("0.0.9999")).toBeUndefined();
+    expect(calls).toEqual([
+      ["clientByAccount", A],
+      ["clientByAccount", "0.0.9999"],
+    ]);
+  });
+
+  it("passes the account and window through to each read and keeps only the dashboard's columns", async () => {
+    const calls: unknown[][] = [];
+    const store = createDbDashboardStore(noDb, fakeQueries(calls));
+    expect(await store.currentProposal(A)).toEqual({
+      ...proposalRow(A, PD, { state: "open", toNode: 35 }),
+    });
+    const execs = await store.recentExecutions(A, { sincePd: PD - 90, limit: 20 });
+    expect(execs).toEqual([
+      {
+        accountId: A,
+        proposalId: proposalRow(A, PD - 3).id,
+        pd: PD - 3,
+        fromNode: 3,
+        toNode: 5,
+        stake: 2_000_000n * HBAR,
+        state: "executed",
+        txId: `${A}-1-1`,
+        result: "SUCCESS",
+        confirmedPd: PD - 3,
+        path: "direct",
+      },
+    ]);
+    const fees = await store.feeAssessments(A, { sincePd: PD - 365 });
+    expect(fees.map((f) => [f.id, f.fee, f.collection?.result ?? null])).toEqual([
+      [`fee_assessed:${A}:2026-11`, 10n * HBAR, "SUCCESS"],
+      ["x", 10n * HBAR, null],
+    ]);
+    expect(fees[0]).not.toHaveProperty("basisHashes");
+    expect(await store.nextFee(A)).toEqual({
+      accountId: A,
+      assessmentId: "x",
+      fee: 12n * HBAR,
+      pdTo: PD - 6,
+    });
+    expect(await store.nextFee("0.0.9999")).toBeUndefined();
+    expect(calls).toEqual([
+      ["openProposalFor", A],
+      ["executionsFor", A, PD - 90, 20],
+      ["feeAssessmentsFor", A, PD - 365],
+      ["nextFees", [A]],
+      ["nextFees", ["0.0.9999"]],
+    ]);
+  });
+
+  it("returns stored alerts with their row id and acknowledgement, and acknowledges for one account", async () => {
+    const calls: unknown[][] = [];
+    const store = createDbDashboardStore(noDb, fakeQueries(calls));
+    expect(await store.alerts(A, { sincePd: PD - 90, limit: 50 })).toEqual([
+      { accountId: A, id: 41n, acknowledgedAt: null, alert: alertOf(A, PD) },
+    ]);
+    const at = new Date("2026-12-06T12:00:00Z");
+    expect(await store.acknowledgeAlert(A, 41n, at)).toBe("acknowledged");
+    expect(await store.acknowledgeAlert("0.0.1002", 41n, at)).toBe("not-found");
+    expect(calls).toEqual([
+      ["holderAlertsFor", A, { sincePd: PD - 90, limit: 50 }],
+      ["acknowledgeHolderAlert", A, 41n, at],
+      ["acknowledgeHolderAlert", "0.0.1002", 41n, at],
+    ]);
   });
 });
 
@@ -310,6 +247,7 @@ describe.skipIf(!ownerUrl || !appUrl)("createDbDashboardStore (live database)", 
   let conn: ReturnType<typeof createDb>;
   const clean = async () => {
     const like = `'${LIVE}%'`;
+    await conn.db.execute(`delete from holder_alerts where account_id like ${like}`);
     await conn.db.execute(
       `delete from fee_collections where assessment_id in (select id from fee_assessments where account_id like ${like})`,
     );
@@ -318,14 +256,15 @@ describe.skipIf(!ownerUrl || !appUrl)("createDbDashboardStore (live database)", 
       `delete from executions where proposal_id in (select id from proposals where account_id like ${like})`,
     );
     await conn.db.execute(`delete from proposals where account_id like ${like}`);
+    await conn.db.execute(`delete from consents where account_id like ${like}`);
     await conn.db.execute(`delete from clients where account_id like ${like}`);
   };
+  const alertIds = new Map<string, bigint>();
 
   beforeAll(async () => {
     await migrateDatabase(ownerUrl ?? "");
     conn = createDb(appUrl ?? "");
     await clean();
-    const month = calendarMonth(LPD - 40);
     await conn.db.insert(clients).values([
       {
         accountId: `${LIVE}1`,
@@ -333,15 +272,26 @@ describe.skipIf(!ownerUrl || !appUrl)("createDbDashboardStore (live database)", 
         walletKind: "hashpack",
         status: "active",
         allowanceCap: 300n * HBAR,
+        allowanceRemaining: 290n * HBAR,
+        allowanceSeenAt: new Date("2243-08-01T00:30:00Z"),
       },
       {
         accountId: `${LIVE}2`,
-        tier: "paid",
+        tier: "free",
         walletKind: "kabila",
-        status: "active",
+        status: "paused",
         allowanceCap: 5n * HBAR,
       },
     ]);
+    await conn.db.insert(consents).values({
+      accountId: `${LIVE}1`,
+      termsVersion: "2026-11",
+      disclosureHash: "cd".repeat(32),
+      residencyDeclared: "CH",
+      ipCountry: "DE",
+      signedChallenge: "sig-live-1",
+      ts: new Date("2243-07-01T10:00:00Z"),
+    });
     for (const n of [1, 2]) {
       const acc = `${LIVE}${n}`;
       const done = proposalRow(acc, LPD - 10);
@@ -355,7 +305,16 @@ describe.skipIf(!ownerUrl || !appUrl)("createDbDashboardStore (live database)", 
         confirmedPd: LPD - 10,
         path: "direct",
       });
-      const a = assessment(acc, month, BigInt(n) * HBAR);
+      const a = {
+        id: `fee_assessed:${acc}:live`,
+        accountId: acc,
+        pdFrom: LPD - 40,
+        pdTo: LPD - 11,
+        extra: BigInt(n) * 6n * HBAR,
+        forfeitNet: 0n,
+        fee: BigInt(n) * HBAR,
+        basisHashes: [SHA(1)],
+      };
       await conn.db.insert(feeAssessments).values(a);
       if (n === 1) {
         await conn.db.insert(feeCollections).values({
@@ -366,6 +325,16 @@ describe.skipIf(!ownerUrl || !appUrl)("createDbDashboardStore (live database)", 
           result: "SUCCESS",
         });
       }
+      const [row] = await recordHolderAlerts(conn.db, [
+        {
+          accountId: acc,
+          kind: "node-removed",
+          severity: "critical",
+          pd: LPD,
+          payload: alertOf(acc, LPD, n),
+        },
+      ]);
+      if (row) alertIds.set(acc, row.id);
     }
   });
   afterAll(async () => {
@@ -376,18 +345,44 @@ describe.skipIf(!ownerUrl || !appUrl)("createDbDashboardStore (live database)", 
   it("reads one account's rows and none of the other's", async () => {
     const store = createDbDashboardStore(conn.db);
     const acc = `${LIVE}1`;
-    expect(await store.client(acc)).toEqual({ accountId: acc, tier: "paid", status: "active" });
+    expect(await store.client(acc)).toEqual({
+      accountId: acc,
+      tier: "paid",
+      status: "active",
+      allowanceCap: 300n * HBAR,
+      allowanceRemaining: 290n * HBAR,
+      allowanceSeenAt: new Date("2243-08-01T00:30:00Z"),
+      consent: { termsVersion: "2026-11", residencyDeclared: "CH", ts: new Date("2243-07-01T10:00:00Z") },
+    });
+    // A paused free client without consent is still found, with its status.
+    expect(await store.client(`${LIVE}2`)).toMatchObject({ tier: "free", status: "paused", consent: null });
     expect(await store.currentProposal(acc)).toMatchObject({
       accountId: acc,
       pd: LPD,
       toNode: 31,
       state: "open",
     });
-    const execs = await store.recentExecutions(acc, { fromPd: LPD - 90, toPd: LPD, limit: 20 });
+    const execs = await store.recentExecutions(acc, { sincePd: LPD - 90, limit: 20 });
     expect(execs.map((e) => [e.accountId, e.txId])).toEqual([[acc, `${acc}-1-1`]]);
-    const fees = await store.feeAssessments(acc, { fromPd: LPD - 365, toPd: LPD });
+    const fees = await store.feeAssessments(acc, { sincePd: LPD - 365 });
     expect(fees.map((f) => [f.accountId, f.fee, f.collection?.amount])).toEqual([[acc, HBAR, HBAR]]);
-    expect(await store.allowance?.(acc)).toEqual({ accountId: acc, cap: 300n * HBAR, nextFee: null });
-    expect(await store.allowance?.(`${LIVE}2`)).toMatchObject({ nextFee: { fee: 2n * HBAR } });
+    expect(await store.nextFee(acc)).toBeUndefined();
+    expect(await store.nextFee(`${LIVE}2`)).toMatchObject({ accountId: `${LIVE}2`, fee: 2n * HBAR });
+    const alerts = await store.alerts(acc, { sincePd: LPD - 90, limit: 50 });
+    expect(alerts).toEqual([
+      { accountId: acc, id: alertIds.get(acc), acknowledgedAt: null, alert: alertOf(acc, LPD, 1) },
+    ]);
+  });
+
+  it("acknowledges only the account's own alert", async () => {
+    const store = createDbDashboardStore(conn.db);
+    const mine = alertIds.get(`${LIVE}1`) ?? 0n;
+    const theirs = alertIds.get(`${LIVE}2`) ?? 0n;
+    const at = new Date("2243-08-02T09:00:00Z");
+    expect(await store.acknowledgeAlert(`${LIVE}1`, theirs, at)).toBe("not-found");
+    expect(await store.acknowledgeAlert(`${LIVE}1`, mine, at)).toBe("acknowledged");
+    expect(await store.acknowledgeAlert(`${LIVE}1`, mine, new Date())).toBe("already");
+    expect((await store.alerts(`${LIVE}1`, { sincePd: LPD, limit: 50 }))[0]?.acknowledgedAt).toEqual(at);
+    expect((await store.alerts(`${LIVE}2`, { sincePd: LPD, limit: 50 }))[0]?.acknowledgedAt).toBeNull();
   });
 });

@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest";
-import type { Fetch } from "./dashboard.ts";
+import type { HolderAlert } from "@restaker/core";
+import type { DashboardAlert, Fetch } from "./dashboard.ts";
 import {
   DashboardParseError,
+  acknowledgeAlert,
+  alertFacts,
   fetchDashboard,
+  isUrgent,
   parseChallenge,
   parseDashboard,
+  parseHolderAlert,
   parseSession,
   completeSignIn,
   requestChallenge,
+  sortAlerts,
 } from "./dashboard.ts";
 
 const A = "0.0.10223690";
@@ -20,6 +26,7 @@ function wire(): Record<string, unknown> {
     period: 20793,
     tier: "paid",
     status: "active",
+    consent: { termsVersion: "2026-12", residencyDeclared: "CH", ts: "2026-11-01T09:00:00.000Z" },
     proposal: {
       id: "pd20793-0_0_10223690",
       pd: 20793,
@@ -72,20 +79,119 @@ function wire(): Record<string, unknown> {
         },
       ],
     },
-    allowance: { cap: "300000000000", nextFee: { assessmentId: "x", fee: "23999850000", pdTo: 20764 } },
+    allowance: {
+      cap: "300000000000",
+      remaining: "276000150000",
+      seenAt: "2026-12-06T00:30:00.000Z",
+      nextFee: { assessmentId: "x", fee: "23999850000", pdTo: 20764 },
+    },
     alerts: [
       {
-        id: "node-removed:0.0.10223690:20793",
-        accountId: A,
-        kind: "node-removed",
-        severity: "critical",
-        period: 20793,
-        title: "Your node left the network",
-        facts: { nodeId: 9, dailyLoss: "9934000000" },
+        id: "11",
+        acknowledgedAt: null,
+        alert: {
+          id: "node-removed:0.0.10223690:20793",
+          accountId: A,
+          kind: "node-removed",
+          severity: "critical",
+          period: 20793,
+          title: "Your node left the network",
+          facts: {
+            nodeId: 9,
+            nodeAccountId: "0.0.12",
+            lastSeenPeriod: 20792,
+            stakeHbar: "2000000",
+            networkRate: "4967",
+            dailyLoss: "9934000000",
+            pendingRewardForfeited: "1234567890123",
+          },
+        },
       },
     ],
   };
 }
+
+/** One wire alert of each kind (core HolderAlert through toWire). */
+const WIRE_ALERTS: Record<string, unknown>[] = [
+  {
+    id: "node-over-cap:0.0.10223690:20790",
+    accountId: A,
+    kind: "node-over-cap",
+    severity: "warning",
+    period: 20790,
+    title: "Your node is over its stake cap",
+    facts: {
+      nodeId: 5,
+      nodeAccountId: "0.0.8",
+      stakeRewarded: "4500000000000000",
+      maxStake: "4500000000000000",
+      rate: "3000",
+      networkRate: "4967",
+      stakeHbar: "2000000",
+      dailyLoss: "3934000000",
+    },
+  },
+  {
+    id: "node-near-cap:0.0.10223690:20790",
+    accountId: A,
+    kind: "node-near-cap",
+    severity: "watch",
+    period: 20790,
+    title: "Your node is nearly full",
+    facts: {
+      nodeId: 5,
+      nodeAccountId: "0.0.8",
+      stakeRewarded: "4400000000000000",
+      maxStake: "4500000000000000",
+      fillBps: "9777",
+      headroom: "100000000000000",
+      bufferBps: "200",
+    },
+  },
+  {
+    id: "node-changed:0.0.10223690:20791",
+    accountId: A,
+    kind: "node-changed",
+    severity: "info",
+    period: 20791,
+    title: "Your node's details changed",
+    facts: { nodeId: 5, events: [{ nodeId: 5, period: 20791, kind: "updated", fields: ["description"] }] },
+  },
+  {
+    id: "stale:0.0.10223690:20791",
+    accountId: A,
+    kind: "stale",
+    severity: "warning",
+    period: 20791,
+    title: "No reward payout for 330 days",
+    facts: {
+      nodeId: 5,
+      threshold: 330,
+      unpaidDays: 330,
+      stakePeriodStart: 20461,
+      forfeitStartsPeriod: 20826,
+      daysUntilForfeit: 35,
+      pendingReward: "98765432100",
+    },
+  },
+  {
+    id: "recovered:0.0.10223690:20792",
+    accountId: A,
+    kind: "recovered",
+    severity: "info",
+    period: 20792,
+    title: "Your node pays the full rate again",
+    facts: {
+      nodeId: 5,
+      nodeAccountId: "0.0.8",
+      stakeRewarded: "4400000000000000",
+      maxStake: "4500000000000000",
+      rate: "4967",
+      networkRate: "4967",
+      nearCap: true,
+    },
+  },
+];
 
 describe("parseDashboard", () => {
   it("restores every amount as an exact bigint", () => {
@@ -100,19 +206,71 @@ describe("parseDashboard", () => {
       unpaid: 23_999_850_000n,
     });
     expect(d.fees.assessments[0]?.collection?.amount).toBe(23_999_850_000n);
+    expect(d.consent).toEqual({
+      termsVersion: "2026-12",
+      residencyDeclared: "CH",
+      ts: "2026-11-01T09:00:00.000Z",
+    });
     expect(d.allowance).toEqual({
       cap: 300_000_000_000n,
+      remaining: 276_000_150_000n,
+      seenAt: "2026-12-06T00:30:00.000Z",
       nextFee: { assessmentId: "x", fee: 23_999_850_000n, pdTo: 20764 },
     });
-    expect(d.alerts).toEqual([
-      {
-        id: "node-removed:0.0.10223690:20793",
-        kind: "node-removed",
-        severity: "critical",
-        period: 20793,
-        title: "Your node left the network",
+    const removed: HolderAlert = {
+      id: "node-removed:0.0.10223690:20793",
+      accountId: A,
+      kind: "node-removed",
+      severity: "critical",
+      period: 20793,
+      title: "Your node left the network",
+      facts: {
+        nodeId: 9,
+        nodeAccountId: "0.0.12",
+        lastSeenPeriod: 20792,
+        stakeHbar: 2_000_000n,
+        networkRate: 4_967n,
+        dailyLoss: 9_934_000_000n,
+        pendingRewardForfeited: 1_234_567_890_123n,
       },
+    };
+    expect(d.alerts).toEqual([{ id: "11", acknowledgedAt: null, alert: removed }]);
+  });
+
+  it("reads every kind of alert with its facts back as bigint, and facts toWire left out as undefined", () => {
+    const parsed = WIRE_ALERTS.map((a, i) => parseHolderAlert(a, `alerts[${i}]`));
+    expect(parsed.map((a) => a.kind)).toEqual([
+      "node-over-cap",
+      "node-near-cap",
+      "node-changed",
+      "stale",
+      "recovered",
     ]);
+    expect(parsed[0]?.facts).toMatchObject({ stakeRewarded: 4_500_000_000_000_000n, rate: 3_000n });
+    expect(parsed[0]?.facts).toHaveProperty("previousRate", undefined);
+    expect(parsed[1]?.facts).toMatchObject({ fillBps: 9_777n, headroom: 100_000_000_000_000n });
+    expect(parsed[2]?.facts).toEqual({
+      nodeId: 5,
+      events: [{ nodeId: 5, period: 20791, kind: "updated", fields: ["description"] }],
+    });
+    expect(parsed[3]?.facts).toMatchObject({ threshold: 330, pendingReward: 98_765_432_100n });
+    expect(parsed[4]?.facts).toMatchObject({ nearCap: true, rate: 4_967n });
+    const w = wire();
+    const facts = (w["alerts"] as { alert: { facts: Record<string, unknown> } }[])[0]?.alert.facts ?? {};
+    delete facts["nodeAccountId"];
+    delete facts["lastSeenPeriod"];
+    const alert = parseDashboard(w).alerts[0]?.alert;
+    expect(alert?.kind === "node-removed" && alert.facts.nodeAccountId).toBeUndefined();
+    expect(alert?.kind === "node-removed" && alert.facts.lastSeenPeriod).toBeUndefined();
+  });
+
+  it("reads an acknowledged alert", () => {
+    const w = wire();
+    (w["alerts"] as Record<string, unknown>[])[0] = {
+      ...(w["alerts"] as Record<string, unknown>[])[0],
+      acknowledgedAt: "2026-12-06T12:00:00.000Z",
+    };
+    expect(parseDashboard(w).alerts[0]?.acknowledgedAt).toBe("2026-12-06T12:00:00.000Z");
   });
 
   it("keeps amounts above 2^53 exact", () => {
@@ -121,21 +279,31 @@ describe("parseDashboard", () => {
     expect(parseDashboard(w).fees.assessed).toBe(9_791_158_348_215_106n);
   });
 
-  it("reads a holder with no client row, no proposal, and no allowance or alert data", () => {
+  it("reads a holder with no client row: no consent, proposal, allowance or alerts", () => {
     const w = wire();
     w["tier"] = null;
     w["status"] = null;
+    w["consent"] = null;
     w["proposal"] = null;
     w["executions"] = [];
     w["fees"] = { assessed: "0", collected: "0", unpaid: "0", assessments: [] };
-    delete w["allowance"];
-    delete w["alerts"];
-    const d = parseDashboard(w);
-    expect(d).toMatchObject({ tier: null, status: null, proposal: null, executions: [] });
-    expect(d).not.toHaveProperty("allowance");
-    expect(d).not.toHaveProperty("alerts");
     w["allowance"] = null;
-    expect(parseDashboard(w).allowance).toBeNull();
+    w["alerts"] = [];
+    expect(parseDashboard(w)).toMatchObject({
+      tier: null,
+      status: null,
+      consent: null,
+      proposal: null,
+      executions: [],
+      allowance: null,
+      alerts: [],
+    });
+  });
+
+  it("reads an allowance never read by the watcher", () => {
+    const w = wire();
+    w["allowance"] = { cap: null, remaining: null, seenAt: null, nextFee: null };
+    expect(parseDashboard(w).allowance).toEqual({ cap: null, remaining: null, seenAt: null, nextFee: null });
   });
 
   it("refuses floats, numbers for amounts, and unknown enum values, naming the field", () => {
@@ -148,6 +316,19 @@ describe("parseDashboard", () => {
       [(w) => (w["executions"] = {}), "executions"],
       [(w) => (w["executions"] = [{ ...(w["executions"] as object[])[0], path: "x" }]), "executions[0].path"],
       [(w) => (w["period"] = 20793.5), "dashboard.period"],
+      [(w) => delete w["alerts"], "alerts"],
+      [(w) => delete w["consent"], "consent"],
+      [(w) => ((w["allowance"] as Record<string, unknown>)["remaining"] = 5), "allowance.remaining"],
+      [(w) => ((w["allowance"] as Record<string, unknown>)["seenAt"] = 0), "allowance.seenAt"],
+      [(w) => (alertOf(w)["id"] = 11), "alerts[0].id"],
+      [(w) => (alertOf(w)["alert"] = { ...alertBody(w), kind: "node-exploded" }), "alerts[0].alert.kind"],
+      [(w) => (alertOf(w)["alert"] = { ...alertBody(w), severity: "panic" }), "alerts[0].alert.severity"],
+      [(w) => (alertFactsOf(w)["dailyLoss"] = 9934000000), "alerts[0].alert.facts.dailyLoss"],
+      [
+        (w) => (alertFactsOf(w)["pendingRewardForfeited"] = "1.5"),
+        "alerts[0].alert.facts.pendingRewardForfeited",
+      ],
+      [(w) => (alertFactsOf(w)["nodeAccountId"] = 12), "alerts[0].alert.facts.nodeAccountId"],
     ];
     for (const [mutate, path] of cases) {
       const w = wire();
@@ -160,6 +341,92 @@ describe("parseDashboard", () => {
       }
     }
     expect(() => parseDashboard(null)).toThrow(DashboardParseError);
+  });
+});
+
+const alertOf = (w: Record<string, unknown>) => (w["alerts"] as Record<string, unknown>[])[0] ?? {};
+const alertBody = (w: Record<string, unknown>) => alertOf(w)["alert"] as Record<string, unknown>;
+const alertFactsOf = (w: Record<string, unknown>) => alertBody(w)["facts"] as Record<string, unknown>;
+
+describe("alerts for display", () => {
+  const records = (): DashboardAlert[] => [
+    ...WIRE_ALERTS.map((a, i) => ({
+      id: String(20 + i),
+      acknowledgedAt: null,
+      alert: parseHolderAlert(a, "a"),
+    })),
+    ...parseDashboard(wire()).alerts,
+  ];
+
+  it("sorts newest day first and most severe first within a day", () => {
+    expect(sortAlerts(records()).map((r) => [r.alert.period, r.alert.severity])).toEqual([
+      [20793, "critical"],
+      [20792, "info"],
+      [20791, "warning"],
+      [20791, "info"],
+      [20790, "warning"],
+      [20790, "watch"],
+    ]);
+  });
+
+  it("marks critical and warning alerts urgent", () => {
+    expect((["critical", "warning", "watch", "info"] as const).map(isUrgent)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it("formats the key facts from the exact amounts", () => {
+    const byKind = new Map(records().map((r) => [r.alert.kind, alertFacts(r.alert)]));
+    expect(byKind.get("node-removed")).toEqual([
+      { label: "Node", value: "node 9 (0.0.12)" },
+      { label: "Last seen", value: "2026-12-05" },
+      { label: "Your stake", value: "2,000,000 HBAR" },
+      { label: "Reward lost per day", value: "99.34000000 HBAR" },
+      { label: "Pending reward forfeited", value: "12345.67890123 HBAR" },
+    ]);
+    expect(byKind.get("node-over-cap")).toEqual([
+      { label: "Node", value: "node 5 (0.0.8)" },
+      { label: "Node rate", value: "1.09% a year (network 1.81%)" },
+      { label: "Stake on the node", value: "45,000,000 HBAR of a 45,000,000 HBAR cap" },
+      { label: "Reward lost per day", value: "39.34000000 HBAR" },
+    ]);
+    expect(byKind.get("node-near-cap")).toEqual([
+      { label: "Node", value: "node 5 (0.0.8)" },
+      { label: "Filled", value: "97.77% of its cap" },
+      { label: "Room left", value: "1,000,000 HBAR" },
+    ]);
+    expect(byKind.get("node-changed")).toEqual([
+      { label: "Node", value: "node 5" },
+      { label: "2026-12-04", value: "updated: description" },
+    ]);
+    expect(byKind.get("stale")).toEqual([
+      { label: "Node", value: "node 5" },
+      { label: "Days without a reward payout", value: "330" },
+      { label: "Reward starts to be forfeited", value: "2027-01-08 (in 35 days)" },
+      { label: "Pending reward", value: "987.65432100 HBAR" },
+    ]);
+    expect(byKind.get("recovered")).toEqual([
+      { label: "Node", value: "node 5 (0.0.8)" },
+      { label: "Node rate", value: "1.81% a year (network 1.81%)" },
+      { label: "Room under the cap", value: "still nearly full" },
+    ]);
+  });
+
+  it("leaves out facts the engine did not have", () => {
+    const w = wire();
+    delete alertFactsOf(w)["nodeAccountId"];
+    delete alertFactsOf(w)["lastSeenPeriod"];
+    const a = parseDashboard(w).alerts[0];
+    expect(a && alertFacts(a.alert).map((f) => f.label)).toEqual([
+      "Node",
+      "Your stake",
+      "Reward lost per day",
+      "Pending reward forfeited",
+    ]);
+    expect(a && alertFacts(a.alert)[0]).toEqual({ label: "Node", value: "node 9" });
   });
 });
 
@@ -232,6 +499,41 @@ describe("API calls", () => {
     const r = await fetchDashboard("t", bad.fn);
     expect(r.ok).toBe(false);
     expect(r.ok ? "" : r.message).toMatch(/^Unexpected answer from the API/);
+  });
+
+  it("acknowledges an alert by POST with the token, and reports 404 and 401", async () => {
+    const f = fakeFetch({
+      "POST /api/v1/me/alerts/11/ack": { status: 200, body: { status: "acknowledged" } },
+      "POST /api/v1/me/alerts/12/ack": {
+        status: 404,
+        body: { error: "not_found", message: "no such alert" },
+      },
+    });
+    expect(await acknowledgeAlert("v1.tok.sig", "11", f.fn)).toEqual({
+      ok: true,
+      data: { status: "acknowledged" },
+    });
+    expect(f.calls[0]?.init).toMatchObject({
+      method: "POST",
+      cache: "no-store",
+      headers: { authorization: "Bearer v1.tok.sig" },
+    });
+    expect(f.calls[0]?.init?.body).toBeUndefined();
+    expect(await acknowledgeAlert("t", "12", f.fn)).toEqual({
+      ok: false,
+      status: 404,
+      message: "no such alert",
+    });
+    const unauth = fakeFetch({
+      "POST /api/v1/me/alerts/11/ack": { status: 401, body: { error: "token_expired" } },
+    });
+    expect(await acknowledgeAlert("t", "11", unauth.fn)).toMatchObject({
+      ok: false,
+      status: 401,
+      message: "Your session has ended. Sign in again.",
+    });
+    const odd = fakeFetch({ "POST /api/v1/me/alerts/11/ack": { status: 200, body: { status: "done" } } });
+    expect((await acknowledgeAlert("t", "11", odd.fn)).ok).toBe(false);
   });
 
   it("asks for a challenge and passes the API's refusal through", async () => {

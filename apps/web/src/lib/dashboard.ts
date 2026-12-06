@@ -7,6 +7,17 @@
  * Browsers reach the API through the Next.js /api rewrite (next.config.ts).
  */
 
+import type { HolderAlert, HolderAlertSeverity, NodeEvent } from "@restaker/core";
+import {
+  STALE_ALERT_DAYS,
+  TINYBARS_PER_HBAR,
+  displayApr,
+  displayBps,
+  displayWholeHbar,
+  formatHbar,
+  periodDate,
+} from "@restaker/core";
+
 export const API_BASE = "/api";
 
 export type ClientTier = "free" | "paid";
@@ -58,17 +69,27 @@ export interface DashboardFeeAssessment {
 }
 
 export interface DashboardAllowance {
+  /** Last allowance to Restaker seen approved on chain; 0 after a revocation, null if never seen. */
   cap: bigint | null;
+  /** What was left of it when last read; null if never read. */
+  remaining: bigint | null;
+  /** When `remaining` was read (ISO time); null if never. */
+  seenAt: string | null;
   nextFee: { assessmentId: string; fee: bigint; pdTo: number } | null;
 }
 
-/** Only the parts of a holder alert the page shows; `facts` stay as sent (numbers as strings). */
+export interface DashboardConsent {
+  termsVersion: string;
+  residencyDeclared: string;
+  ts: string;
+}
+
+/** A stored holder alert: `id` is the store row id (what POST /v1/me/alerts/:id/ack takes). */
 export interface DashboardAlert {
   id: string;
-  kind: string;
-  severity: "critical" | "warning" | "watch" | "info";
-  period: number;
-  title: string;
+  acknowledgedAt: string | null;
+  /** The engine's alert, every amount back to bigint. */
+  alert: HolderAlert;
 }
 
 export interface Dashboard {
@@ -77,13 +98,15 @@ export interface Dashboard {
   period: number;
   tier: ClientTier | null;
   status: ClientStatus | null;
+  /** The latest consent on file; null when none. */
+  consent: DashboardConsent | null;
   proposal: DashboardProposal | null;
   executions: DashboardExecution[];
   fees: { assessed: bigint; collected: bigint; unpaid: bigint; assessments: DashboardFeeAssessment[] };
-  /** Absent: the API has no allowance data. null: none on record for this account. */
-  allowance?: DashboardAllowance | null;
-  /** Absent: the API stores no alerts. */
-  alerts?: DashboardAlert[];
+  /** null: not a Restaker client. */
+  allowance: DashboardAllowance | null;
+  /** The last 90 days' alerts, newest day first, at most 50. */
+  alerts: DashboardAlert[];
 }
 
 export class DashboardParseError extends Error {
@@ -143,6 +166,16 @@ function oneOf<T extends string>(o: Obj, k: string, path: string, values: readon
 function nullable<T>(o: Obj, k: string, read: () => T): T | null {
   return o[k] === null ? null : read();
 }
+/** A key toWire leaves out when its value was undefined. */
+function optional<T>(o: Obj, k: string, read: () => T): T | undefined {
+  return o[k] === undefined ? undefined : read();
+}
+function strings(o: Obj, k: string, path: string): string[] {
+  return arr(o[k], `${path}.${k}`).map((v, i) => {
+    if (typeof v !== "string") throw new DashboardParseError(`${path}.${k}[${i}]`, "not a string");
+    return v;
+  });
+}
 
 const TIERS = ["free", "paid"] as const;
 const STATUSES = ["onboarding", "active", "paused", "offboarded"] as const;
@@ -150,6 +183,15 @@ const STATES = ["open", "signed", "executed", "expired", "rejected", "failed"] a
 const PATHS = ["direct", "schedule", "manual"] as const;
 const METHODS = ["allowance", "invoice"] as const;
 const SEVERITIES = ["critical", "warning", "watch", "info"] as const;
+const ALERT_KINDS = [
+  "node-removed",
+  "node-over-cap",
+  "node-near-cap",
+  "node-changed",
+  "stale",
+  "recovered",
+] as const;
+const NODE_EVENT_KINDS = ["created", "deleted", "updated"] as const;
 
 function proposal(v: unknown, path: string): DashboardProposal {
   const o = obj(v, path);
@@ -214,6 +256,8 @@ function allowance(v: unknown, path: string): DashboardAllowance {
   const o = obj(v, path);
   return {
     cap: nullable(o, "cap", () => big(o, "cap", path)),
+    remaining: nullable(o, "remaining", () => big(o, "remaining", path)),
+    seenAt: nullable(o, "seenAt", () => str(o, "seenAt", path)),
     nextFee: nullable(o, "nextFee", () => {
       const p = `${path}.nextFee`;
       const n = obj(o["nextFee"], p);
@@ -222,14 +266,134 @@ function allowance(v: unknown, path: string): DashboardAllowance {
   };
 }
 
-function alert(v: unknown, path: string): DashboardAlert {
+function consent(v: unknown, path: string): DashboardConsent {
+  const o = obj(v, path);
+  return {
+    termsVersion: str(o, "termsVersion", path),
+    residencyDeclared: str(o, "residencyDeclared", path),
+    ts: str(o, "ts", path),
+  };
+}
+
+function nodeEvent(v: unknown, path: string): NodeEvent {
+  const o = obj(v, path);
+  return {
+    nodeId: int(o, "nodeId", path),
+    period: int(o, "period", path),
+    kind: oneOf(o, "kind", path, NODE_EVENT_KINDS),
+    fields: strings(o, "fields", path),
+  };
+}
+
+/** A core HolderAlert as toWire sends it: bigints as decimal strings, undefined facts left out. */
+export function parseHolderAlert(v: unknown, path: string): HolderAlert {
+  const o = obj(v, path);
+  const base = {
+    id: str(o, "id", path),
+    severity: oneOf(o, "severity", path, SEVERITIES),
+    accountId: str(o, "accountId", path),
+    period: int(o, "period", path),
+    title: str(o, "title", path),
+  };
+  const p = `${path}.facts`;
+  const f = obj(o["facts"], p);
+  const kind = oneOf(o, "kind", path, ALERT_KINDS);
+  switch (kind) {
+    case "node-removed":
+      return {
+        ...base,
+        kind,
+        facts: {
+          nodeId: int(f, "nodeId", p),
+          nodeAccountId: optional(f, "nodeAccountId", () => str(f, "nodeAccountId", p)),
+          lastSeenPeriod: optional(f, "lastSeenPeriod", () => int(f, "lastSeenPeriod", p)),
+          stakeHbar: big(f, "stakeHbar", p),
+          networkRate: big(f, "networkRate", p),
+          dailyLoss: big(f, "dailyLoss", p),
+          pendingRewardForfeited: big(f, "pendingRewardForfeited", p),
+        },
+      };
+    case "node-over-cap":
+      return {
+        ...base,
+        kind,
+        facts: {
+          nodeId: int(f, "nodeId", p),
+          nodeAccountId: str(f, "nodeAccountId", p),
+          stakeRewarded: big(f, "stakeRewarded", p),
+          maxStake: big(f, "maxStake", p),
+          rate: big(f, "rate", p),
+          previousRate: optional(f, "previousRate", () => big(f, "previousRate", p)),
+          networkRate: big(f, "networkRate", p),
+          stakeHbar: big(f, "stakeHbar", p),
+          dailyLoss: big(f, "dailyLoss", p),
+        },
+      };
+    case "node-near-cap":
+      return {
+        ...base,
+        kind,
+        facts: {
+          nodeId: int(f, "nodeId", p),
+          nodeAccountId: str(f, "nodeAccountId", p),
+          stakeRewarded: big(f, "stakeRewarded", p),
+          maxStake: big(f, "maxStake", p),
+          fillBps: big(f, "fillBps", p),
+          headroom: big(f, "headroom", p),
+          bufferBps: big(f, "bufferBps", p),
+        },
+      };
+    case "node-changed":
+      return {
+        ...base,
+        kind,
+        facts: {
+          nodeId: int(f, "nodeId", p),
+          events: arr(f["events"], `${p}.events`).map((e, i) => nodeEvent(e, `${p}.events[${i}]`)),
+        },
+      };
+    case "stale": {
+      const threshold = int(f, "threshold", p);
+      const known = STALE_ALERT_DAYS.find((d) => d === threshold);
+      if (known === undefined)
+        throw new DashboardParseError(`${p}.threshold`, `not one of ${STALE_ALERT_DAYS.join(", ")}`);
+      return {
+        ...base,
+        kind,
+        facts: {
+          nodeId: int(f, "nodeId", p),
+          threshold: known,
+          unpaidDays: int(f, "unpaidDays", p),
+          stakePeriodStart: int(f, "stakePeriodStart", p),
+          forfeitStartsPeriod: int(f, "forfeitStartsPeriod", p),
+          daysUntilForfeit: int(f, "daysUntilForfeit", p),
+          pendingReward: big(f, "pendingReward", p),
+        },
+      };
+    }
+    case "recovered":
+      return {
+        ...base,
+        kind,
+        facts: {
+          nodeId: int(f, "nodeId", p),
+          nodeAccountId: str(f, "nodeAccountId", p),
+          stakeRewarded: big(f, "stakeRewarded", p),
+          maxStake: big(f, "maxStake", p),
+          rate: big(f, "rate", p),
+          networkRate: big(f, "networkRate", p),
+          nearCap: bool(f, "nearCap", p),
+        },
+      };
+  }
+}
+
+function alertRecord(v: unknown, path: string): DashboardAlert {
   const o = obj(v, path);
   return {
     id: str(o, "id", path),
-    kind: str(o, "kind", path),
-    severity: oneOf(o, "severity", path, SEVERITIES),
-    period: int(o, "period", path),
-    title: str(o, "title", path),
+    acknowledgedAt: nullable(o, "acknowledgedAt", () => str(o, "acknowledgedAt", path)),
+    alert: parseHolderAlert(o["alert"], `${path}.alert`),
   };
 }
 
@@ -237,12 +401,13 @@ function alert(v: unknown, path: string): DashboardAlert {
 export function parseDashboard(json: unknown): Dashboard {
   const o = obj(json, "dashboard");
   const fees = obj(o["fees"], "fees");
-  const d: Dashboard = {
+  return {
     accountId: str(o, "accountId", "dashboard"),
     asOf: str(o, "asOf", "dashboard"),
     period: int(o, "period", "dashboard"),
     tier: nullable(o, "tier", () => oneOf(o, "tier", "dashboard", TIERS)),
     status: nullable(o, "status", () => oneOf(o, "status", "dashboard", STATUSES)),
+    consent: nullable(o, "consent", () => consent(o["consent"], "consent")),
     proposal: nullable(o, "proposal", () => proposal(o["proposal"], "proposal")),
     executions: arr(o["executions"], "executions").map((e, i) => execution(e, `executions[${i}]`)),
     fees: {
@@ -253,10 +418,107 @@ export function parseDashboard(json: unknown): Dashboard {
         assessment(a, `fees.assessments[${i}]`),
       ),
     },
+    allowance: nullable(o, "allowance", () => allowance(o["allowance"], "allowance")),
+    alerts: arr(o["alerts"], "alerts").map((a, i) => alertRecord(a, `alerts[${i}]`)),
   };
-  if ("allowance" in o) d.allowance = nullable(o, "allowance", () => allowance(o["allowance"], "allowance"));
-  if ("alerts" in o) d.alerts = arr(o["alerts"], "alerts").map((a, i) => alert(a, `alerts[${i}]`));
-  return d;
+}
+
+// ── Alerts for display ─────────────────────────────────────────────────────
+
+const SEVERITY_RANK: Record<HolderAlertSeverity, number> = { critical: 0, warning: 1, watch: 2, info: 3 };
+
+/** Newest day first; within a day, most severe first (ties keep the API's order). */
+export function sortAlerts(alerts: readonly DashboardAlert[]): DashboardAlert[] {
+  return [...alerts].sort(
+    (x, y) =>
+      y.alert.period - x.alert.period || SEVERITY_RANK[x.alert.severity] - SEVERITY_RANK[y.alert.severity],
+  );
+}
+
+/** Critical and warning alerts are highlighted. */
+export function isUrgent(severity: HolderAlertSeverity): boolean {
+  return severity === "critical" || severity === "warning";
+}
+
+export interface AlertFact {
+  label: string;
+  value: string;
+}
+
+const tinybarText = (t: bigint) => `${formatHbar(t)} HBAR`;
+const wholeTinybarText = (t: bigint) => `${displayWholeHbar(t)} HBAR`;
+const wholeHbarText = (h: bigint) => wholeTinybarText(h * TINYBARS_PER_HBAR);
+const aprText = (rate: bigint) => `${displayApr(rate)} a year`;
+const nodeText = (id: number, account: string | undefined) =>
+  account === undefined ? `node ${id}` : `node ${id} (${account})`;
+
+/** The facts that matter for each kind of alert, formatted from the exact bigint values. */
+export function alertFacts(a: HolderAlert): AlertFact[] {
+  switch (a.kind) {
+    case "node-removed": {
+      const f = a.facts;
+      return [
+        { label: "Node", value: nodeText(f.nodeId, f.nodeAccountId) },
+        ...(f.lastSeenPeriod === undefined
+          ? []
+          : [{ label: "Last seen", value: periodDate(f.lastSeenPeriod) }]),
+        { label: "Your stake", value: wholeHbarText(f.stakeHbar) },
+        { label: "Reward lost per day", value: tinybarText(f.dailyLoss) },
+        { label: "Pending reward forfeited", value: tinybarText(f.pendingRewardForfeited) },
+      ];
+    }
+    case "node-over-cap": {
+      const f = a.facts;
+      return [
+        { label: "Node", value: nodeText(f.nodeId, f.nodeAccountId) },
+        { label: "Node rate", value: `${aprText(f.rate)} (network ${displayApr(f.networkRate)})` },
+        ...(f.previousRate === undefined ? [] : [{ label: "Rate before", value: aprText(f.previousRate) }]),
+        {
+          label: "Stake on the node",
+          value: `${wholeTinybarText(f.stakeRewarded)} of a ${wholeTinybarText(f.maxStake)} cap`,
+        },
+        { label: "Reward lost per day", value: tinybarText(f.dailyLoss) },
+      ];
+    }
+    case "node-near-cap": {
+      const f = a.facts;
+      return [
+        { label: "Node", value: nodeText(f.nodeId, f.nodeAccountId) },
+        { label: "Filled", value: `${displayBps(f.fillBps)} of its cap` },
+        { label: "Room left", value: wholeTinybarText(f.headroom) },
+      ];
+    }
+    case "node-changed": {
+      const f = a.facts;
+      return [
+        { label: "Node", value: nodeText(f.nodeId, undefined) },
+        ...f.events.map((e) => ({
+          label: periodDate(e.period),
+          value: e.fields.length > 0 ? `${e.kind}: ${e.fields.join(", ")}` : e.kind,
+        })),
+      ];
+    }
+    case "stale": {
+      const f = a.facts;
+      return [
+        { label: "Node", value: nodeText(f.nodeId, undefined) },
+        { label: "Days without a reward payout", value: String(f.unpaidDays) },
+        {
+          label: "Reward starts to be forfeited",
+          value: `${periodDate(f.forfeitStartsPeriod)} (in ${f.daysUntilForfeit} days)`,
+        },
+        { label: "Pending reward", value: tinybarText(f.pendingReward) },
+      ];
+    }
+    case "recovered": {
+      const f = a.facts;
+      return [
+        { label: "Node", value: nodeText(f.nodeId, f.nodeAccountId) },
+        { label: "Node rate", value: `${aprText(f.rate)} (network ${displayApr(f.networkRate)})` },
+        { label: "Room under the cap", value: f.nearCap ? "still nearly full" : "yes" },
+      ];
+    }
+  }
 }
 
 // ── Sign-in (POST /v1/auth/challenge, POST /v1/auth/verify) ────────────────
@@ -317,7 +579,7 @@ async function call<T>(
     const body = typeof json === "object" && json !== null ? (json as Obj) : {};
     const detail = typeof body["message"] === "string" ? body["message"] : body["error"];
     const message =
-      res.status === 401 && path === "/v1/me/dashboard"
+      res.status === 401 && path.startsWith("/v1/me/")
         ? "Your session has ended. Sign in again."
         : res.status === 503
           ? "The dashboard data is not available right now. Try again in a minute."
@@ -356,6 +618,29 @@ export function fetchDashboard(token: string, fetchFn: Fetch = fetch): Promise<R
     "/v1/me/dashboard",
     { method: "GET", headers: { authorization: `Bearer ${token}` } },
     parseDashboard,
+  );
+}
+
+export interface AckResult {
+  status: "acknowledged" | "already";
+}
+
+export function parseAck(json: unknown): AckResult {
+  const o = obj(json, "ack");
+  return { status: oneOf(o, "status", "ack", ["acknowledged", "already"] as const) };
+}
+
+/** Acknowledges one of the session account's alerts by its row id (DashboardAlert.id). */
+export function acknowledgeAlert(
+  token: string,
+  id: string,
+  fetchFn: Fetch = fetch,
+): Promise<Result<AckResult>> {
+  return call(
+    fetchFn,
+    `/v1/me/alerts/${encodeURIComponent(id)}/ack`,
+    { method: "POST", headers: { authorization: `Bearer ${token}` } },
+    parseAck,
   );
 }
 
