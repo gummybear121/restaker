@@ -11,3 +11,4 @@ export * from "./ops-store.ts";
 export * from "./shadow-store.ts";
 export * from "./metrics-store.ts";
 export * from "./allowance-store.ts";
+export * from "./proposal-source.ts";
