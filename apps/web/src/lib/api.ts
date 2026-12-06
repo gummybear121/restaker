@@ -27,8 +27,15 @@ export interface SegmentsResponse {
   scanId: string;
   period: number;
   scannedAt: string;
-  segments: { segment: string; accounts: number | "<5"; stakeTinybar: string | null }[];
-  totals: { accounts: number; stakeTinybar: string };
+  segments: {
+    segment: string;
+    accounts: number | "<5";
+    stakeTinybar: string | null;
+    /** Rewards the segment's accounts miss in a year at the crawl's rates; null when not stored or withheld. */
+    lossPerYearTinybar?: string | null;
+  }[];
+  /** Null where a total would expose a withheld bucket by subtraction. */
+  totals: { accounts: number | null; stakeTinybar: string | null; lossPerYearTinybar?: string | null };
 }
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number; message: string };

@@ -81,6 +81,36 @@ describe("the account crawl's removed-node reading", () => {
     });
   });
 
+  it("adds the removed and over-cap losses only when both are published", () => {
+    const removed = { segment: "removed", accounts: 2962, stakeTinybar: "1" };
+    const over = { segment: "over-cap", accounts: 5497, stakeTinybar: "1" };
+    const loss = (rows: SegmentsResponse["segments"]) => crawlReading(res(rows))?.lossPerYearTinybar;
+    expect(
+      loss([
+        { ...removed, lossPerYearTinybar: "614936023236060" },
+        { ...over, lossPerYearTinybar: "993344861880375" },
+      ]),
+    ).toBe("1608280885116435");
+    // The over-cap count is shown, so its loss must be too; otherwise no loss sentence at all.
+    expect(
+      loss([
+        { ...removed, lossPerYearTinybar: "5" },
+        { ...over, lossPerYearTinybar: null },
+      ]),
+    ).toBeUndefined();
+    expect(loss([{ ...removed, lossPerYearTinybar: "5" }, over])).toBeUndefined();
+    expect(
+      loss([
+        { ...removed, lossPerYearTinybar: null },
+        { ...over, lossPerYearTinybar: "5" },
+      ]),
+    ).toBeUndefined();
+    // Without an over-cap count, the removed loss stands alone.
+    expect(loss([{ ...removed, lossPerYearTinybar: "5" }])).toBe("5");
+    expect(loss([{ ...removed, lossPerYearTinybar: "0" }])).toBeUndefined();
+    expect(loss([{ ...removed, lossPerYearTinybar: "-5" }])).toBeUndefined();
+  });
+
   it("falls back (undefined) when the reading is withheld, small or missing", () => {
     expect(crawlReading(res([{ segment: "removed", accounts: 2962, stakeTinybar: null }]))).toBeUndefined();
     expect(crawlReading(res([{ segment: "removed", accounts: "<5", stakeTinybar: null }]))).toBeUndefined();

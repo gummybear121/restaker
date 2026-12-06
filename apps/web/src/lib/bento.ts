@@ -83,9 +83,17 @@ export interface CrawlReading {
   removedStakeTinybar: string;
   /** Accounts staked to a node over its cap, when the count is published. */
   overCapAccounts: number | undefined;
+  /**
+   * Rewards missed in a year (tinybar, decimal string) by the removed-node accounts plus, when their count
+   * is shown, the over-cap accounts; undefined when either loss is not published or the sum is zero.
+   */
+  lossPerYearTinybar: string | undefined;
   /** The crawl's UTC date, YYYY-MM-DD. */
   date: string;
 }
+
+const tinybarText = (v: string | null | undefined): bigint | undefined =>
+  typeof v === "string" && /^\d+$/.test(v) ? BigInt(v) : undefined;
 
 /**
  * The removed-node reading from the account crawl, or undefined when the response does not carry a
@@ -100,11 +108,17 @@ export function crawlReading(res: SegmentsResponse): CrawlReading | undefined {
   if (removed.stakeTinybar === null || !/^\d+$/.test(removed.stakeTinybar)) return undefined;
   const date = /^\d{4}-\d{2}-\d{2}/.exec(res.scannedAt)?.[0];
   if (date === undefined) return undefined;
-  const over = res.segments.find((s) => s.segment === "over-cap")?.accounts;
+  const overCap = res.segments.find((s) => s.segment === "over-cap");
+  const overCapAccounts =
+    typeof overCap?.accounts === "number" && overCap.accounts > 0 ? overCap.accounts : undefined;
+  const removedLoss = tinybarText(removed.lossPerYearTinybar);
+  const overCapLoss = overCapAccounts === undefined ? 0n : tinybarText(overCap?.lossPerYearTinybar);
+  const loss = removedLoss === undefined || overCapLoss === undefined ? 0n : removedLoss + overCapLoss;
   return {
     removedAccounts: removed.accounts,
     removedStakeTinybar: removed.stakeTinybar,
-    overCapAccounts: typeof over === "number" && over > 0 ? over : undefined,
+    overCapAccounts,
+    lossPerYearTinybar: loss > 0n ? loss.toString() : undefined,
     date,
   };
 }

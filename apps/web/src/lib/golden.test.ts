@@ -293,15 +293,32 @@ describe("golden UI numbers: the home bento (mainnet period 20792)", () => {
     // The crawl of 2026-12-06 (accounts of at least 10,000 HBAR), as the coordinator reported it.
     const removedStake = 338_918_424n * TINYBAR;
     const overCapStake = 2_325_499_581n * TINYBAR;
+    // The crawl's stored losses for that scan (lossPerYearTinybar, 9e6772b).
+    const removedLoss = 614_936_023_236_060n;
+    const overCapLoss = 993_344_861_880_375n;
     segmentsBody = {
       scanId: "1764987200",
       period: 20793,
       scannedAt: "2026-12-06T02:13:20.000Z",
       segments: [
-        { segment: "removed", accounts: 2962, stakeTinybar: removedStake.toString() },
-        { segment: "over-cap", accounts: 5497, stakeTinybar: overCapStake.toString() },
+        {
+          segment: "removed",
+          accounts: 2962,
+          stakeTinybar: removedStake.toString(),
+          lossPerYearTinybar: removedLoss.toString(),
+        },
+        {
+          segment: "over-cap",
+          accounts: 5497,
+          stakeTinybar: overCapStake.toString(),
+          lossPerYearTinybar: overCapLoss.toString(),
+        },
       ],
-      totals: { accounts: 2962 + 5497, stakeTinybar: (removedStake + overCapStake).toString() },
+      totals: {
+        accounts: 2962 + 5497,
+        stakeTinybar: (removedStake + overCapStake).toString(),
+        lossPerYearTinybar: (removedLoss + overCapLoss).toString(),
+      },
     };
     try {
       const html = await render(Home());
@@ -309,8 +326,9 @@ describe("golden UI numbers: the home bento (mainnet period 20792)", () => {
       expect(shown).toContain(`Earning nothing${hbarText(removedStake)} HBAR`);
       expect(hbarText(removedStake)).toBe("338,918,424");
       expect(shown).toContain(
-        "2,962 accounts are staked to removed nodes and 5,497 to nodes over their cap. Accounts ≥ 10,000 HBAR, crawl of 2026-12-06.",
+        `2,962 accounts are staked to removed nodes and 5,497 to nodes over their cap. Together they miss ${hbarText(removedLoss + overCapLoss)} HBAR of rewards a year. Accounts ≥ 10,000 HBAR, crawl of 2026-12-06.`,
       );
+      expect(hbarText(removedLoss + overCapLoss)).toBe("16,082,808");
       expect(shown).not.toContain(`Nodes with room${withRoom} of`);
 
       const allowed = new Set<string>([
@@ -323,6 +341,7 @@ describe("golden UI numbers: the home bento (mainnet period 20792)", () => {
         String(health.networkRate),
         aprText(health.networkRate),
         hbarText(removedStake),
+        hbarText(removedLoss + overCapLoss),
         grouped(2962n),
         grouped(5497n),
         ..."2026-12-06".split("-"),

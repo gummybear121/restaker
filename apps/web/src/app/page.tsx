@@ -120,7 +120,11 @@ export default async function Home() {
                 {crawl.overCapAccounts === undefined
                   ? ""
                   : ` and ${count(crawl.overCapAccounts)} to nodes over their cap`}
-                . Accounts ≥ 10,000 HBAR, crawl of {crawl.date}.
+                .
+                {crawl.lossPerYearTinybar === undefined
+                  ? ""
+                  : ` ${crawl.overCapAccounts === undefined ? "They" : "Together they"} miss ${hbar(crawl.lossPerYearTinybar)} HBAR of rewards a year.`}{" "}
+                Accounts ≥ 10,000 HBAR, crawl of {crawl.date}.
               </p>
             )}
             <div className="hero-actions">
