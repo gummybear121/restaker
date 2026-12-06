@@ -1,0 +1,136 @@
+{
+  "description": "Phase 2 C1 proposal stake move. `prepared` is prepareStakeMove (SDK 2.90.1) at `recordedAt` for proposal `proposalId`: memo restaker:move:<id>, valid 120 s, submit node from the recorded testnet node list (apps/api/test/fixtures/testnet-nodes). `vectors` are edge-case params with their SDK 2.90.1 bytes. Recorded by apps/api/test/record-proposal-move-fixture.ts without network. The holder is an example ID; these bytes are expired and unsigned.",
+  "recordedAt": "2026-12-06T12:00:00.250Z",
+  "proposalId": "pd20793-0_0_1234",
+  "request": {
+    "network": "testnet",
+    "holder": "0.0.1234",
+    "targetNodeId": 3,
+    "memo": "restaker:move:pd20793-0_0_1234"
+  },
+  "prepared": {
+    "network": "testnet",
+    "params": {
+      "holder": "0.0.1234",
+      "targetNodeId": 3,
+      "submitNodeAccountId": "0.0.6",
+      "validStart": {
+        "seconds": 1796558390,
+        "nanos": 250000000
+      },
+      "validDurationSeconds": 120,
+      "maxFeeTinybar": "10000000",
+      "memo": "restaker:move:pd20793-0_0_1234"
+    },
+    "bytes": "ClEqTwpLChIKCwi2nNXYBhCA5Zp3EgMY0gkSAhgGGICt4gQiAgh4Mh5yZXN0YWtlcjptb3ZlOnBkMjA3OTMtMF8wXzEyMzR6CBIDGNIJiAEDEgA=",
+    "transactionId": "0.0.1234@1796558390.250000000",
+    "expiresAt": "2026-12-06T12:01:50.250Z"
+  },
+  "vectors": [
+    {
+      "params": {
+        "holder": "0.0.1234",
+        "targetNodeId": 0,
+        "submitNodeAccountId": "0.0.3",
+        "validStart": {
+          "seconds": 1796558390,
+          "nanos": 0
+        },
+        "validDurationSeconds": 120,
+        "maxFeeTinybar": "10000000",
+        "memo": "restaker:move:pd20793-0_0_1234"
+      },
+      "bytes": "CkwqSgpGCg0KBgi2nNXYBhIDGNIJEgIYAxiAreIEIgIIeDIecmVzdGFrZXI6bW92ZTpwZDIwNzkzLTBfMF8xMjM0eggSAxjSCYgBABIA"
+    },
+    {
+      "params": {
+        "holder": "0.0.1234",
+        "targetNodeId": 3,
+        "submitNodeAccountId": "0.0.6",
+        "validStart": {
+          "seconds": 1796558390,
+          "nanos": 999999999
+        },
+        "validDurationSeconds": 120,
+        "maxFeeTinybar": "10000000",
+        "memo": "restaker:move:pd20793-0_0_1234"
+      },
+      "bytes": "ClIqUApMChMKDAi2nNXYBhD/k+vcAxIDGNIJEgIYBhiAreIEIgIIeDIecmVzdGFrZXI6bW92ZTpwZDIwNzkzLTBfMF8xMjM0eggSAxjSCYgBAxIA"
+    },
+    {
+      "params": {
+        "holder": "0.0.987654321",
+        "targetNodeId": 31,
+        "submitNodeAccountId": "0.0.34",
+        "validStart": {
+          "seconds": 1796558390,
+          "nanos": 250000000
+        },
+        "validDurationSeconds": 120,
+        "maxFeeTinybar": "10000000",
+        "memo": "restaker:move:pd20793-0_0_1234"
+      },
+      "bytes": "ClcqVQpRChUKCwi2nNXYBhCA5Zp3EgYYsdH51gMSAhgiGICt4gQiAgh4Mh5yZXN0YWtlcjptb3ZlOnBkMjA3OTMtMF8wXzEyMzR6CxIGGLHR+dYDiAEfEgA="
+    },
+    {
+      "params": {
+        "holder": "1.2.345",
+        "targetNodeId": 3,
+        "submitNodeAccountId": "1.2.4",
+        "validStart": {
+          "seconds": 1796558390,
+          "nanos": 250000000
+        },
+        "validDurationSeconds": 120,
+        "maxFeeTinybar": "10000000",
+        "memo": "restaker:move:pd20793-0_0_1234"
+      },
+      "bytes": "Cl0qWwpXChYKCwi2nNXYBhCA5Zp3EgcIARACGNkCEgYIARACGAQYgK3iBCICCHgyHnJlc3Rha2VyOm1vdmU6cGQyMDc5My0wXzBfMTIzNHoMEgcIARACGNkCiAEDEgA="
+    },
+    {
+      "params": {
+        "holder": "0.0.1234",
+        "targetNodeId": 3,
+        "submitNodeAccountId": "0.0.6",
+        "validStart": {
+          "seconds": 1796558390,
+          "nanos": 250000000
+        },
+        "validDurationSeconds": 120,
+        "maxFeeTinybar": "1",
+        "memo": "restaker:move:pd20793-0_0_1234"
+      },
+      "bytes": "Ck4qTApIChIKCwi2nNXYBhCA5Zp3EgMY0gkSAhgGGAEiAgh4Mh5yZXN0YWtlcjptb3ZlOnBkMjA3OTMtMF8wXzEyMzR6CBIDGNIJiAEDEgA="
+    },
+    {
+      "params": {
+        "holder": "0.0.1234",
+        "targetNodeId": 3,
+        "submitNodeAccountId": "0.0.6",
+        "validStart": {
+          "seconds": 1796558390,
+          "nanos": 250000000
+        },
+        "validDurationSeconds": 120,
+        "maxFeeTinybar": "10000000",
+        "memo": "restaker:move:ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
+      },
+      "bytes": "CoEBKn8KewoSCgsItpzV2AYQgOWadxIDGNIJEgIYBhiAreIEIgIIeDJOcmVzdGFrZXI6bW92ZTpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaeggSAxjSCYgBAxIA"
+    },
+    {
+      "params": {
+        "holder": "0.0.1234",
+        "targetNodeId": 3,
+        "submitNodeAccountId": "0.0.6",
+        "validStart": {
+          "seconds": 1796558390,
+          "nanos": 250000000
+        },
+        "validDurationSeconds": 120,
+        "maxFeeTinybar": "10000000",
+        "memo": "restaker:move:a"
+      },
+      "bytes": "CkIqQAo8ChIKCwi2nNXYBhCA5Zp3EgMY0gkSAhgGGICt4gQiAgh4Mg9yZXN0YWtlcjptb3ZlOmF6CBIDGNIJiAEDEgA="
+    }
+  ]
+}

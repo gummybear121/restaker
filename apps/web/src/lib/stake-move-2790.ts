@@ -1,6 +1,6 @@
 import { AccountId, AccountUpdateTransaction, Hbar, Timestamp, TransactionId } from "@hiero-ledger/sdk";
 import { proto } from "@hiero-ledger/proto";
-import type { PreparedStakeMove, StakeMoveIntent, StakeMoveParams } from "@restaker/core";
+import type { PreparedStakeMove, StakeMoveExpectation, StakeMoveParams } from "@restaker/core";
 import {
   bytesToBase64,
   PreparedStakeMoveSchema,
@@ -92,8 +92,16 @@ export function rebuildStakeMove2790(params: StakeMoveParams): string {
 
 export type MoveVerification = { ok: true; move: PreparedStakeMove } | { ok: false; problems: string[] };
 
-/** The only gate before a move goes to a wallet. */
-export function verifyPreparedMove(prepared: unknown, intent: StakeMoveIntent, now: Date): MoveVerification {
+/**
+ * The only gate before a move goes to a wallet. `intent.memo` is the memo the page expects: omit it for
+ * a direct move (`restaker:move:v1`, 180 s); pass `restaker:move:<proposalId>` for a proposal's move
+ * (120 s), so a move for another proposal is refused.
+ */
+export function verifyPreparedMove(
+  prepared: unknown,
+  intent: StakeMoveExpectation,
+  now: Date,
+): MoveVerification {
   const problems = stakeMoveProblems(prepared, intent, now);
   if (problems.length > 0) return { ok: false, problems };
   const move = PreparedStakeMoveSchema.parse(prepared);

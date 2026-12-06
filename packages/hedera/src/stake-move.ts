@@ -13,6 +13,8 @@ import {
  * AccountUpdateTransaction whose body sets only accountId and stakedNodeId, the holder as payer, and
  * exactly one node account ID (hedera-wallet-connect signs only for nodeAccountIds[0]).
  * Returns the TransactionList bytes as base64. Objects never leave this package (Section 3.7).
+ * Memo and valid duration come from the params: `restaker:move:v1` with 180 s for a direct move, or
+ * `restaker:move:<proposalId>` with 120 s for a stored proposal (Phase 2 task C1).
  *
  * apps/web rebuilds these bytes from the same params with SDK 2.79.0 and refuses any difference, so
  * every setter here must have an exact counterpart there (apps/web/src/lib/stake-move-2790.ts).
