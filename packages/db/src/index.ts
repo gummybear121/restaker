@@ -10,3 +10,4 @@ export * from "./fee-store.ts";
 export * from "./ops-store.ts";
 export * from "./shadow-store.ts";
 export * from "./metrics-store.ts";
+export * from "./allowance-store.ts";
