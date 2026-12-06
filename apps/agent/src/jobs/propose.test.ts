@@ -36,7 +36,7 @@ import {
   archiveHistory,
   dbProposalStore,
   mirrorAccountSource,
-  proposalId,
+  newProposalId,
   runProposals,
   SigningWindowClosedError,
 } from "./propose.ts";
@@ -158,13 +158,18 @@ describe("runProposals (real archived period 20792, replayed mirror accounts)", 
       excludedNodes: [],
       clients: 2,
       skipped: [{ accountId: HUGE, reason: "too-large" }],
-      inserted: [`${PD}:${REMOVED}`],
       existing: [],
       expired: [],
     });
+    const id = s.proposals[0]?.id ?? "";
+    expect(s.inserted).toEqual([id]);
+    // Opaque: 16 random bytes in base64url, nothing derived from the account or the period.
+    expect(id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(id).not.toContain(REMOVED.slice(4));
+    expect(id).not.toContain(String(PD));
     expect(s.proposals).toEqual([
       {
-        id: proposalId(PD, REMOVED),
+        id,
         accountId: REMOVED,
         fromNode: 27,
         toNode: 49,
@@ -175,7 +180,7 @@ describe("runProposals (real archived period 20792, replayed mirror accounts)", 
     ]);
     expect(store.rows).toEqual([
       expect.objectContaining({
-        id: `${PD}:${REMOVED}`,
+        id,
         pd: PD,
         accountId: REMOVED,
         fromNode: 27,
@@ -202,10 +207,19 @@ describe("runProposals (real archived period 20792, replayed mirror accounts)", 
     expect(store.rows).toHaveLength(1);
   });
 
+  it("issues opaque proposal IDs: 16 random bytes, base64url, never repeated", () => {
+    const ids = Array.from({ length: 1000 }, () => newProposalId());
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of ids) {
+      expect(id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+      expect(Buffer.from(id, "base64url")).toHaveLength(16);
+    }
+  });
+
   it("counts today's proposals as committed room: a second client cannot take the same space", async () => {
     // Another client's signed 10M HBAR move to node 49 (1.6M rewarded) makes node 43 (7.4M) the least full.
     store.rows.push({
-      id: proposalId(PD, "0.0.999"),
+      id: newProposalId(),
       pd: PD,
       accountId: "0.0.999",
       fromNode: 27,
@@ -275,7 +289,7 @@ describe("runProposals (real archived period 20792, replayed mirror accounts)", 
       candidate("0.0.10000004"),
     ];
     store.rows.push({
-      id: proposalId(PD - 1, "0.0.10000003"),
+      id: newProposalId(),
       pd: PD - 1,
       accountId: "0.0.10000003",
       fromNode: 27,
@@ -303,8 +317,9 @@ describe("runProposals (real archived period 20792, replayed mirror accounts)", 
 
   it("expires a client's stale open proposal from an earlier period and proposes again", async () => {
     store.clients = [candidate(REMOVED)];
+    const stale = newProposalId();
     store.rows.push({
-      id: proposalId(PD - 1, REMOVED),
+      id: stale,
       pd: PD - 1,
       accountId: REMOVED,
       fromNode: 27,
@@ -320,9 +335,11 @@ describe("runProposals (real archived period 20792, replayed mirror accounts)", 
       expiresAt: new Date("2026-12-04T23:45:00Z"),
     });
     const s = await runProposals(deps(), { now: NOW });
-    expect(s.expired).toEqual([proposalId(PD - 1, REMOVED)]);
-    expect(s.inserted).toEqual([proposalId(PD, REMOVED)]);
-    expect(store.rows.filter((r) => r.state === "open").map((r) => r.id)).toEqual([proposalId(PD, REMOVED)]);
+    expect(s.expired).toEqual([stale]);
+    const fresh = s.proposals[0]?.id;
+    expect(fresh).not.toBe(stale);
+    expect(s.inserted).toEqual([fresh]);
+    expect(store.rows.filter((r) => r.state === "open").map((r) => r.id)).toEqual([fresh]);
   });
 
   it("skips a client who moved in the last 30 periods", async () => {
@@ -401,11 +418,13 @@ describe.skipIf(!ownerUrl || !appUrl)("runProposals with Postgres (live database
 
     const s = await runProposals(live, { now: NOW });
     // The shared database may hold other clients: look only at this one.
-    expect(s.inserted).toContain(proposalId(PD, ID));
+    const id = s.proposals.find((p) => p.accountId === ID)?.id ?? "";
+    expect(id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(s.inserted).toContain(id);
     const rows = await conn.db.select().from(proposals).where(eq(proposals.accountId, ID));
     expect(rows).toEqual([
       expect.objectContaining({
-        id: proposalId(PD, ID),
+        id,
         pd: PD,
         fromNode: 27,
         toNode: 49,
@@ -418,12 +437,21 @@ describe.skipIf(!ownerUrl || !appUrl)("runProposals with Postgres (live database
     const audit = await conn.db
       .select()
       .from(auditLog)
-      .where(and(eq(auditLog.entity, "proposal"), inArray(auditLog.entityId, [proposalId(PD, ID)])));
+      .where(and(eq(auditLog.entity, "proposal"), inArray(auditLog.entityId, [id])));
     expect(audit.some((a) => a.action === "create" && a.actor === "test:propose")).toBe(true);
 
     const again = await runProposals(live, { now: NOW });
-    expect(again.inserted).not.toContain(proposalId(PD, ID));
+    expect(again.inserted).toEqual([]);
     expect(again.skipped).toContainEqual({ accountId: ID, reason: "already-proposed" });
+    // Even past the job's own check, the database refuses a second (client, period) row under a new ID.
+    const [row] = rows;
+    if (!row) throw new Error("no proposal row");
+    const other = newProposalId();
+    const raced = await live.store.writeProposals([{ ...row, id: other }], NOW);
+    expect(raced).toEqual({ inserted: [], existing: [other], expired: [] });
+    expect(
+      (await conn.db.select().from(proposals).where(eq(proposals.accountId, ID))).map((r) => r.id),
+    ).toEqual([id]);
 
     await setControl(conn.db, "proposals", {
       enabled: false,

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { AllocationClient, Snapshot, StakeMove, TierGeoGate } from "@restaker/core";
 import {
   allocateWfV1,
@@ -171,9 +172,15 @@ export class SigningWindowClosedError extends Error {
   override name = "SigningWindowClosedError";
 }
 
-/** Deterministic: the idempotency key (client, period). Also the move memo suffix. */
-export function proposalId(period: number, accountId: string): string {
-  return `${period}:${accountId}`;
+/**
+ * A new proposal ID: 16 random bytes, base64url (22 characters). Opaque on purpose: it is published
+ * (the holder's move memo `restaker:move:<id>`, `move_executed.dec` and its id), so it must never be
+ * derived from the account. Idempotency per (client, period) does not rest on it: the job skips a
+ * client that already has a proposal for the period, and the proposals_pd_account_uq index refuses a
+ * second row whatever its ID.
+ */
+export function newProposalId(): string {
+  return randomBytes(16).toString("base64url");
 }
 
 async function assertProposalsOn(store: ProposalStore): Promise<void> {
@@ -285,8 +292,9 @@ export async function runProposals(deps: ProposeDeps, opts: ProposeOptions = {})
   for (const s of result.skipped) skipped.push({ accountId: s.clientId, reason: s.reason });
 
   const expiresAt = new Date((periodStartSeconds(period) + SIGNING_CLOSES_SECOND_OF_DAY) * 1000);
-  const rows: NewProposalRow[] = result.proposals.map((p) => ({
-    id: proposalId(period, p.accountId),
+  const proposed = result.proposals.map((p) => ({ id: newProposalId(), p }));
+  const rows: NewProposalRow[] = proposed.map(({ id, p }) => ({
+    id,
     pd: period,
     accountId: p.accountId,
     fromNode: p.fromNode,
@@ -313,8 +321,8 @@ export async function runProposals(deps: ProposeDeps, opts: ProposeOptions = {})
     excludedNodes: [...exclusions].sort(([a], [b]) => a - b).map(([nodeId, reason]) => ({ nodeId, reason })),
     clients: candidates.length,
     skipped,
-    proposals: result.proposals.map((p) => ({
-      id: proposalId(period, p.accountId),
+    proposals: proposed.map(({ id, p }) => ({
+      id,
       accountId: p.accountId,
       fromNode: p.fromNode,
       toNode: p.toNode,
