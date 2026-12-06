@@ -1,224 +1,254 @@
 ---
 name: Restaker
-description: A calibrated instrument for Hedera staking. One scale, one cap line, every figure a reading.
+description: A bento of solid slabs on a near-black frame. Orange for the agent's pitch, sage for its state, black for the ledger.
 colors:
-  housing: "#f1f0ec"
-  housing-panel: "#fbfaf7"
-  housing-sunken: "#e7e6e1"
-  ink: "#17181a"
-  ink-muted: "#585b61"
-  hairline: "#dddbd5"
-  hairline-strong: "#c9c7c0"
-  control-border: "#86888c"
-  cap-signal: "#c2410c"
-  cap-signal-ink: "#a3350b"
-  cap-signal-tint: "#f8e3d8"
-  over-cap-row: "#f7ebe3"
-  full-rate-green: "#1b7340"
-  full-rate-tint: "#e4efe6"
-  loss-red: "#a8231c"
-  loss-tint: "#f7e3e0"
-  graphite-body: "#111213"
-  graphite-panel: "#1a1b1d"
-  bone-ink: "#ecebe7"
-  bone-muted: "#a0a3a8"
-  cap-signal-dark: "#ff7a3d"
+  void: "#0a0a0a"
+  frame: "#141414"
+  card: "#1b1b1b"
+  sunken: "#0f0f0f"
+  raised: "#242424"
+  ink: "#f3efe7"
+  ink-muted: "#a9a49b"
+  hairline: "#2a2a2a"
+  hairline-strong: "#3a3a3a"
+  control-border: "#6d6a64"
+  black: "#141414"
+  apricot: "#e59d5c"
+  apricot-hi: "#efb47e"
+  on-apricot-muted: "#3a2817"
+  sage: "#8fbc8f"
+  sage-hi: "#a5cca5"
+  sage-deep: "#7fae80"
+  on-sage-muted: "#1f3320"
+  loss-red: "#ff8f7a"
+  over-cap-row: "#221a13"
 typography:
   hero:
     fontFamily: "Geist, system-ui, -apple-system, Segoe UI, sans-serif"
-    fontSize: "clamp(2.5rem, 1.3rem + 4.6vw, 4.75rem)"
-    fontWeight: 600
-    lineHeight: 1
+    fontSize: "clamp(3.25rem, 1.4rem + 5.4vw, 6rem)"
+    fontWeight: 900
+    lineHeight: 0.9
     letterSpacing: "-0.04em"
   page-title:
     fontFamily: "Geist, system-ui, sans-serif"
-    fontSize: "clamp(2rem, 1.4rem + 2.4vw, 3rem)"
-    fontWeight: 600
-    lineHeight: 1.08
-    letterSpacing: "-0.03em"
+    fontSize: "clamp(2.5rem, 1.6rem + 3.2vw, 4.25rem)"
+    fontWeight: 850
+    lineHeight: 0.95
+    letterSpacing: "-0.04em"
+  reading:
+    fontFamily: "Geist, system-ui, sans-serif"
+    fontSize: "clamp(2.25rem, 1.4rem + 2.4vw, 3.5rem)"
+    fontWeight: 850
+    lineHeight: 1
+    letterSpacing: "-0.04em"
   section:
     fontFamily: "Geist, system-ui, sans-serif"
-    fontSize: "1.375rem"
-    fontWeight: 600
-    lineHeight: 1.25
-    letterSpacing: "-0.015em"
-  reading-large:
-    fontFamily: "Geist, system-ui, sans-serif"
-    fontSize: "clamp(2.5rem, 1.8rem + 2.4vw, 3.5rem)"
-    fontWeight: 600
-    lineHeight: 1.05
-    letterSpacing: "-0.035em"
+    fontSize: "1.5rem"
+    fontWeight: 800
+    lineHeight: 1.2
+    letterSpacing: "-0.025em"
   body:
     fontFamily: "Geist, system-ui, sans-serif"
     fontSize: "1rem"
     fontWeight: 400
     lineHeight: 1.55
-  label:
+  caps:
     fontFamily: "Geist, system-ui, sans-serif"
+    fontSize: "0.75rem"
+    fontWeight: 650
+    lineHeight: 1.4
+    letterSpacing: "0.16em"
+  code:
+    fontFamily: "Geist Mono, ui-monospace, SFMono-Regular, Menlo, monospace"
     fontSize: "0.8125rem"
     fontWeight: 500
-    lineHeight: 1.4
-  identifier:
-    fontFamily: "Geist Mono, ui-monospace, SFMono-Regular, Menlo, monospace"
-    fontSize: "0.875rem"
-    fontWeight: 500
-    letterSpacing: "-0.01em"
 rounded:
   pill: "999px"
-  control: "10px"
-  panel: "14px"
+  box: "20px"
+  panel: "28px"
+  frame: "32px"
+  card: "40px"
 spacing:
   row: "0.75rem"
-  block: "1.25rem"
-  panel: "1.5rem"
-  section: "3rem"
+  gutter: "1rem"
+  card: "clamp(1.5rem, 1rem + 1.6vw, 2.5rem)"
+  section: "5rem"
 components:
-  button-key:
-    backgroundColor: "{colors.ink}"
-    textColor: "{colors.housing-panel}"
-    rounded: "{rounded.control}"
-    padding: "0.5rem 1.25rem"
-    height: "2.75rem"
-  button-secondary:
-    backgroundColor: "transparent"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.control}"
-    height: "2.75rem"
-  input-field:
-    backgroundColor: "{colors.housing}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.control}"
-    height: "2.75rem"
-  pill-over-cap:
-    backgroundColor: "{colors.cap-signal-tint}"
-    textColor: "{colors.cap-signal-ink}"
+  button-primary:
+    backgroundColor: "{colors.apricot}"
+    textColor: "{colors.black}"
     rounded: "{rounded.pill}"
+    height: "3rem"
+    padding: "0 1.5rem"
+  button-dark:
+    backgroundColor: "{colors.black}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.pill}"
+    height: "3.5rem"
+  button-launch:
+    backgroundColor: "{colors.sage}"
+    textColor: "{colors.black}"
+    rounded: "{rounded.pill}"
+    height: "2.75rem"
+  input-bar:
+    backgroundColor: "{colors.black}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.pill}"
+    height: "4rem"
+  card-hero:
+    backgroundColor: "{colors.apricot}"
+    textColor: "{colors.black}"
+    rounded: "{rounded.card}"
+  card-brain:
+    backgroundColor: "{colors.sage}"
+    textColor: "{colors.black}"
+    rounded: "{rounded.card}"
+  card-ledger:
+    backgroundColor: "#101010"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.card}"
   panel:
-    backgroundColor: "{colors.housing-panel}"
+    backgroundColor: "{colors.card}"
     rounded: "{rounded.panel}"
-    padding: "1.5rem"
+    padding: "1.75rem"
 ---
 
 # Design System: Restaker
 
 ## Overview
 
-Restaker is drawn as a calibrated instrument, in the line of Braun product design: a quiet housing,
-ink type, hairline scales and one signal colour. Every figure on a page is a reading with its unit,
-set in tabular numerals so columns align like a scale. The signal orange means one thing, the node
-cap (450M HBAR of rewarded stake), and appears wherever the cap does: the cap line across the node
-fill strip, the centre tick in every fill meter, over-cap pills, the current-page rule in the nav.
+Restaker is a bento: solid slabs of colour on a near-black frame, taken from the owner's mockup. The
+whole site sits inside one rounded outer frame (`.frame`, 32px radius, 10px inset from a darker void).
+The home page opens on three cards: a tall apricot hero (the pitch and the account-ID input bar), a
+sage Agent Brain (the network's current state, from the daily snapshot) and a black Public Ledger
+(the message types the agent will publish). Every other page uses the same frame, type, pills and
+slabs for its panels and verdicts, so the product reads as one thing.
 
-The world has two bodies chosen by `prefers-color-scheme`: warm housing grey in light, graphite in
-dark. Both carry the same roles; neither is a skin of the other. It refuses the crypto default (near
-black with neon glow) and the editorial default (cream, serif display, tracked mono labels).
+**One scheme.** The world is dark by design. `prefers-color-scheme: light` gets the same frame
+(`color-scheme: dark`), so form controls and scrollbars match it.
 
-Surfaces: the home page and `/check` decide and act (front door); onboarding, move, dashboard and
-ledger are operated; method and FAQ are read at a 46rem measure.
+Surfaces: `/` and `/check` persuade and act; onboarding, move, dashboard and ledger are operated;
+method and FAQ are read at a 46rem measure.
 
 ## Colors
 
-Restrained strategy: neutrals plus one signal. Status colours (full-rate green, loss red) appear only
-on verdict plates and their text.
+Committed: two slab colours carry whole regions, each with black type, on a near-black frame.
 
-### Primary
-
-- **Cap Signal** (`#c2410c` light, `#ff7a3d` dark): the cap and nothing else. 4.5:1 as text on the
-  housing; the pill ink `#a3350b` on its tint is 5.5:1.
-
-### Neutral
-
-- **Housing** `#f1f0ec` / **Graphite body** `#111213`: page ground.
-- **Housing panel** `#fbfaf7` / `#1a1b1d`: panels and the "Why this node" plate.
-- **Ink** `#17181a` / **Bone** `#ecebe7`: text and key fills (keys invert per scheme).
-- **Ink muted** `#585b61` / `#a0a3a8`: labels, hosts, notes. 5.7:1 or better on every ground,
-  including over-cap rows.
-- **Control border** `#86888c` / `#6c6f75`: 3:1 or better on page and panel.
-- **Hairlines** `#dddbd5` / `#2a2c2f`: decorative row rules only.
+- **Apricot** `#e59d5c`: the hero card, the primary button, the over-cap state (pills, strip bars,
+  meters, the bad verdict slab). Black on it is 8.2:1; secondary text `#3a2817` is 6.3:1.
+- **Sage** `#8fbc8f`: the Agent Brain card, Launch App, room and the full rate (strip bars, meters,
+  the good verdict slab, done steps). Black on it is 8.6:1; sage as text on the frame is 8.5:1 (ledger
+  codes, "done"). The inner alert panel is `#7fae80` (black 7.2:1).
+- **Frame** `#141414`, **void** `#0a0a0a`, **card** `#1b1b1b`, **raised** `#242424` (hover fills,
+  current nav tab, inline code), **sunken** `#0f0f0f` (inputs on the frame).
+- **Ink** `#f3efe7` and **muted** `#a9a49b` (7.6:1 on the frame, 7.0:1 on cards).
+- **Control border** `#6d6a64` (3.3:1); **hairlines** `#2a2a2a` / `#3a3a3a` are decorative only.
+- **Loss red** `#ff8f7a` for error text only (8:1 on the frame).
 
 ### Named Rules
 
-**The One Signal Rule.** Orange is the cap. Never use it for decoration, links, or a generic accent.
+**The Slab Rule.** A coloured surface always carries black type, and secondary text on it is a dark
+tint of the slab's own hue, never grey.
 
-**The Text-Carries-State Rule.** Status is always written ("over cap", "near cap", the verdict
-sentence); colour only repeats it.
+**The Text-Carries-State Rule.** State is written ("over cap", "near cap", "Not live yet", the verdict
+sentence); colour repeats it.
 
 ## Typography
 
-Geist (self-hosted, `public/fonts`, weights 400–600) for everything; Geist Mono only for account,
-topic and transaction identifiers and code. Body numerals are tabular site-wide.
+Geist, self-hosted from `public/fonts` (variable, 100–900), is the one face. Headlines and readings run
+at 850–900 with -0.04em tracking: the heavy grotesk of the mockup. Labels, table heads, card titles and
+`dt` are spaced caps (0.75rem, 650, 0.16em). Geist Mono is for account IDs, ledger message codes and
+code. Numerals are tabular site-wide.
 
-### Hierarchy
-
-- **Hero** (600, up to 4.75rem, -0.04em, 13ch max): the home question only.
-- **Page title** (600, up to 3rem): page H1s; an account ID inside it is set in Geist Mono.
-- **Large reading** (600, up to 3.5rem): the network rate figure on the home page.
-- **Section** (600, 1.375rem), **Sub-section** (600, 1.0625rem).
-- **Body** (400, 1rem/1.55, 68ch max), **Lede** (1.125rem, muted, 62ch).
-- **Label** (500, 0.8125rem, muted, sentence case): table headers, field labels.
+- **Hero** (900, up to 6rem, 0.9 line height): the home headline only, word by word.
+- **Page title** (850, up to 4.25rem): page H1s; an account ID inside it is Geist Mono.
+- **Reading** (850, up to 3.5rem): the hero stats, the network rate in node health; units and "of"
+  drop to 0.42em at 650.
+- **Section** (800, 1.5rem), **sub-section** (700, 1.125rem), **body** (400, 1rem/1.55),
+  **lede** (1.1875rem, muted).
 
 ## Layout
 
-- Wide surfaces: 72rem container, 1.5rem gutters (1rem under 36rem). Read surfaces: 46rem.
-- Label/value pairs are a spec sheet: two columns (label 9–15rem), hairline between rows, collapsing
-  to stacked label-over-value under 36rem.
-- Tables sit on the page ground with hairline rows. The node table keeps its header in view on wide
-  screens (sticky header from 70rem) and pins the node column while scrolling sideways below that.
-- More space above a heading than below; sections separate at 3–4.5rem.
+- Container 82rem with 1.75rem gutters (1rem under 36rem); read pages 46rem.
+- Home bento: two columns, 1.38fr / 1fr, 1rem gap; the hero spans both rows. One column under 60rem.
+- Label/value pairs are a spec sheet: caps label column (9–15rem), hairline rows, stacked under 36rem.
+- The node table keeps its header in view from 70rem and pins the node column below that.
 
 ## Elevation & Depth
 
-Flat by default. Panels lift with one soft shadow (`0 1px 1px` plus `0 10px 30px -14px`, ink at
-18%). No glows, no glass. Keys carry a 1px inner highlight and press down 1px.
+Flat slabs. Cards lift 4px on hover with one soft shadow (`0 2px 4px` plus `0 26px 50px -26px`, black).
+Buttons lift 2px on hover and settle on press. The input bar carries a soft drop shadow and a glow on
+focus. No glass, no neon edges.
 
 ## Shapes
 
-Controls 10px, panels 14px, the hero check panel 18px; pills and the nav call to action fully round.
-Meters are 6px capsules.
+Bento cards 40px (30px on phones), the frame 32px, panels and the Why-this-node plate 28px, verdict
+slabs, fieldsets and disclosures 20px. Every control is a pill: buttons, inputs, selects, nav links,
+the stepper, status pills.
 
 ## Components
 
-### Buttons
-
-Graphite key (bone in dark), 2.75rem tall; the hero Check key is 3.5rem. Secondary: transparent with a
-control border. Disabled at 45% opacity.
-
-### Inputs / Fields
-
-Label above, 2.75rem field with a control border; account-ID fields in Geist Mono with an orange
-caret. A field and its key share one line (`.inline-form`), stacking under 36rem.
-
 ### Navigation
 
-Brand dial mark plus wordmark; muted text links; the current page underlined with a 2px signal rule;
-"Get started" is the only filled pill.
+Brand: an apricot disc with a black four-point spark, then RESTAKER in 900 caps. Links in spaced caps:
+Network (`/#nodes`), Ledger, Docs (`/method`), FAQ; the current page is a raised pill. Launch App is the
+sage pill (`/onboarding`). Under 48rem the links wrap to their own scrolling row.
 
-### Verdict plate (`.result`)
+### Buttons
 
-Tinted surface with a status lamp (dot with a soft ring). Never a coloured side rule.
+Primary: apricot pill, black 700 text, 3rem. Dark: black pill, ink text (Connect Wallet on the hero).
+Secondary: transparent with a control-border ring. Disabled at 45% opacity. Arrows are inline SVG.
 
-### Fill meter (signature)
+### Input bar (`.check-panel`)
 
-A 0–200% scale: the cap (100%) is a 2px signal tick at the centre, the 10% buffer a faint tick just
-before it; the bar turns signal when the node is over its cap. The figure beside it is the reading.
-On the home page the same scale drives the node fill strip, a row of bars crossed by the cap line,
-which rises once on load (exponential ease-out, disabled under reduced motion).
+The account-ID field as a 4rem pill with its submit inside its right end; label in caps above. On the
+hero it is black on apricot; elsewhere it sits in a dark panel. Focus: orange (or black on the hero)
+ring plus a soft glow.
 
-### Status pills
+### Verdict slab (`.result`)
 
-"over cap": signal tint with signal ink. "near cap": outlined in signal, ink text.
+Sage when the stake earns the full rate, apricot when it does not, black type, a black status lamp.
+
+### Hero stats
+
+Two readings under a hairline: the full rate (engine APR) and, when the API serves an account crawl,
+the stake on removed nodes; otherwise the count of nodes with room. Every figure is engine output.
+
+### Agent Brain
+
+Live dot (pulses) when the snapshot is current, otherwise the period date. The node with the most room
+in a black disc with a wallet glyph; the Optimizer alert names the fullest over-cap node with its
+table figures, over a trace of every node's fill on the 0–200% scale (dashed cap line), drawn on a loop.
+
+### Public Ledger
+
+The ledger's message codes in sage mono with what each records; "Not live yet" until a topic exists.
+Never fake rows.
+
+### Fill meter and strip
+
+A 0–200% scale: the cap (100%) is an ink tick at the centre, the 10% buffer a faint tick before it.
+Sage under the cap, apricot over it. The home strip draws the same scale as bars under a dashed cap line.
+
+## Motion
+
+One sequence on the home page (exponential ease-out from a visible default): the three cards rise and
+scale in, staggered 140ms; headline words rise out of masks; copy, input bar and actions settle; the
+readings slide up out of their slots; ledger codes arrive as a list; the brand spark turns into place.
+Loops: the live dot breathes, the trace redraws every 7s. Hover: cards lift 4px, buttons 2px, arrows
+nudge. Reduced motion: no movement, no loops, a 260ms fade on the cards; colour and focus feedback stay.
 
 ## Do's and Don'ts
 
 ### Do:
 
-- Show every number exactly as the engine produced it; let layout, not rounding, make it readable.
-- Put the host or secondary fact on a muted second line rather than widening a column.
-- Keep focus visible: 2px ink outline, 3px offset.
+- Show every number exactly as the engine (or the API's crawl) produced it; golden.test.ts sweeps `/`.
+- Put black type on every slab, and tint secondary text from the slab's hue.
+- Keep focus visible: a 2px ink ring (black on slabs), 3px offset.
 
 ### Don't:
 
-- Don't use orange for anything that is not the cap.
-- Don't add eyebrows, kickers or section numbers that carry no information.
+- Don't show invented figures, fake ledger rows or a network switch that does not switch.
+- Don't use apricot or sage as text on each other, or grey text on a slab.
 - Don't use colour alone for state, or coloured side borders on callouts.
-- Don't add numbers to page copy that the engine did not produce (the golden UI tests sweep for them).
+- Don't load fonts or images from outside `public/` (CSP `font-src 'self'`).

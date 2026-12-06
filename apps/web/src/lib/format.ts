@@ -14,6 +14,11 @@ export function hbar(tinybar: string): string {
   return `${t < 0n ? "-" : ""}${group((t < 0n ? -t : t) / TINYBAR_PER_HBAR)}`;
 }
 
+/** A whole count with thousands separators: 2962 → "2,962". */
+export function count(n: number): string {
+  return group(BigInt(n));
+}
+
 /** Basis points as a percentage with two decimals: "100.84%". */
 export function percentBps(bps: bigint | string): string {
   const b = BigInt(bps);

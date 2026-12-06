@@ -2,62 +2,47 @@
 
 import { usePathname } from "next/navigation";
 
-const LINKS: { href: string; label: string; cta?: boolean }[] = [
-  { href: "/#nodes", label: "Node health" },
-  { href: "/method", label: "Method" },
+const LINKS: { href: string; label: string }[] = [
+  { href: "/#nodes", label: "Network" },
   { href: "/ledger", label: "Ledger" },
+  { href: "/method", label: "Docs" },
   { href: "/faq", label: "FAQ" },
-  { href: "/move", label: "Move (testnet)" },
-  { href: "/onboarding", label: "Get started", cta: true },
 ];
 
-/** The site's top links, with the current page marked for assistive tech and drawn with the signal rule. */
+/** The site's top links, with the current page marked for assistive tech and drawn as a filled tab. */
 export function SiteNav() {
   const path = usePathname();
   return (
     <nav className="top" aria-label="Main">
       <a href="/" className="brand" aria-current={path === "/" ? "page" : undefined}>
         <BrandMark />
-        Restaker
+        <span className="wordmark">Restaker</span>
       </a>
       <ul className="links">
         {LINKS.map((l) => (
           <li key={l.href}>
-            <a
-              href={l.href}
-              className={l.cta ? "cta" : undefined}
-              aria-current={path === l.href ? "page" : undefined}
-            >
+            <a href={l.href} aria-current={path === l.href ? "page" : undefined}>
               {l.label}
             </a>
           </li>
         ))}
       </ul>
+      <a href="/onboarding" className="cta" aria-current={path === "/onboarding" ? "page" : undefined}>
+        Launch App
+      </a>
     </nav>
   );
 }
 
-/** A dial: the scale ring, and the needle resting on the cap. */
+/** An orange disc with a dark four-point spark. */
 function BrandMark() {
   return (
-    <svg className="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <circle cx="12" cy="12" r="10.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
+    <svg className="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+      <circle cx="16" cy="16" r="16" fill="var(--orange)" />
       <path
-        className="needle"
-        d="M12 12 L12 4.5"
-        stroke="var(--signal)"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-      <circle cx="12" cy="12" r="1.75" fill="currentColor" />
-      <path
-        d="M5.2 15.8 A7.75 7.75 0 0 1 18.8 15.8"
-        fill="none"
-        stroke="currentColor"
-        strokeOpacity="0.35"
-        strokeWidth="1.5"
-        strokeDasharray="0.5 2.2"
-        strokeLinecap="round"
+        className="spark"
+        d="M16 5.5C16.9 12.2 19.8 15.1 26.5 16C19.8 16.9 16.9 19.8 16 26.5C15.1 19.8 12.2 16.9 5.5 16C12.2 15.1 15.1 12.2 16 5.5Z"
+        fill="var(--black)"
       />
     </svg>
   );

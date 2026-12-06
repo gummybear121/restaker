@@ -52,7 +52,7 @@ published to a public Hedera Consensus Service topic that anyone can replay in t
 
 - Name: Restaker. Plain, exact, unhyped voice: short declarative sentences, figures stated with their
   units, "It is not investment advice." where advice could be inferred.
-- No logo or brand assets exist yet.
+- Logo: an apricot disc with a black four-point spark, then RESTAKER in heavy caps (inline SVG in site-nav.tsx).
 
 ## Evidence on Hand
 

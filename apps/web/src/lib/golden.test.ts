@@ -26,7 +26,13 @@ import Check from "../app/check/page.tsx";
 import { MoveStep } from "../app/onboarding/move-step.tsx";
 import Onboarding from "../app/onboarding/page.tsx";
 import Home from "../app/page.tsx";
-import { apiGet, type CheckResponse, type NodesResponse, type SnapshotMeta } from "./api.ts";
+import {
+  apiGet,
+  type CheckResponse,
+  type NodesResponse,
+  type SegmentsResponse,
+  type SnapshotMeta,
+} from "./api.ts";
 
 /**
  * Golden UI numbers (build plan Phase 3 test plan): every number the checker and the node-health page
@@ -69,10 +75,23 @@ const checks = new Map<string, CheckResult>(
   ["0.0.10223690", "0.0.10928850", "0.0.800"].map((id) => [id, checkAccount(account(id), snapshot)]),
 );
 
+/**
+ * GET /v1/mainnet/segments is served only when the API has a database: by default it answers 404, as the
+ * local API does. A test sets this to answer with a crawl.
+ */
+let segmentsBody: SegmentsResponse | undefined;
+
 beforeAll(() => {
   vi.stubGlobal("fetch", async (input: string | URL) => {
     const path = new URL(String(input)).pathname;
     if (path === "/v1/mainnet/nodes") return Response.json(nodesBody);
+    if (path === "/v1/mainnet/segments")
+      return segmentsBody === undefined
+        ? Response.json(
+            { error: "not_found", message: "no account crawl has been stored yet" },
+            { status: 404 },
+          )
+        : Response.json(segmentsBody);
     const id = /^\/v1\/mainnet\/accounts\/([^/]+)\/check$/.exec(path)?.[1];
     const result = id === undefined ? undefined : checks.get(id);
     if (result === undefined) return Response.json({ error: "not_found" }, { status: 404 });
@@ -222,6 +241,9 @@ describe("golden UI numbers: node health on / (mainnet period 20792)", () => {
       meta.fetchedAt.slice(14, 16),
       String(health.networkRate),
       aprText(health.networkRate),
+      // The bento's two counts, recomputed from the engine rows (see the bento test below).
+      String(withRoom),
+      String(health.rows.length),
     ]);
     for (const r of health.rows) {
       for (const v of [String(r.nodeId), r.accountId, String(r.rate), aprText(r.rate)]) allowed.add(v);
@@ -231,6 +253,90 @@ describe("golden UI numbers: node health on / (mainnet period 20792)", () => {
     const shown = numbers(html);
     expect(shown.length).toBeGreaterThan(health.rows.length * 5); // the scan does see the table
     expect(shown.filter((n) => !allowed.has(n))).toEqual([]);
+  });
+});
+
+/** The bento's readings, computed here from the engine's bigints, independently of lib/bento.ts. */
+const withRoom = health.rows.filter((r) => r.room > 0n).length;
+const mostRoom = [...health.rows]
+  .filter((r) => r.room > 0n)
+  .sort((a, b) => (a.room === b.room ? a.nodeId - b.nodeId : a.room > b.room ? -1 : 1))[0];
+const fullestOver = [...health.rows]
+  .filter((r) => r.flags.includes("over-cap"))
+  .sort((a, b) => (a.fillBps === b.fillBps ? a.nodeId - b.nodeId : a.fillBps > b.fillBps ? -1 : 1))[0];
+
+describe("golden UI numbers: the home bento (mainnet period 20792)", () => {
+  it("shows the full rate, the nodes with room, the node with most room and the fullest over-cap node", async () => {
+    const html = await render(Home());
+    const shown = text(html);
+    if (!mostRoom || !fullestOver)
+      throw new Error("the archive has nodes with room and nodes over their cap");
+    expect(shown).toContain(`Full rate${aprText(health.networkRate)}`);
+    expect(shown).toContain(`Nodes with room${withRoom} of ${health.rows.length}`);
+    expect(withRoom).toBe(
+      health.rows.filter((r) => !r.flags.includes("over-cap") && !r.flags.includes("near-cap")).length,
+    );
+    expect(shown).toContain(
+      `Node ${mostRoom.nodeId}Most room right now${mostRoom.accountId} · ${hbarText(mostRoom.room)} HBAR of room · ${bpsText(mostRoom.fillBps)} full`,
+    );
+    expect(shown).toContain(
+      `Node ${fullestOver.nodeId} is over its cap (${bpsText(fullestOver.fillBps)} full) and pays ${aprText(fullestOver.rate)}. Nodes with room pay the full ${aprText(health.networkRate)}.`,
+    );
+    // The ledger card shows the message types only: there is no topic yet, so no rows, IDs or times.
+    expect(shown).toContain("Publishing starts when the agent account goes live.");
+    // Without a crawl (the segments endpoint answers 404) there is no crawl reading.
+    expect(shown).not.toContain("Earning nothing");
+    expect(shown).not.toContain("crawl of");
+  });
+
+  it("with an account crawl, shows its removed-node stake and counts exactly as the API sent them", async () => {
+    // The crawl of 2026-12-06 (accounts of at least 10,000 HBAR), as the coordinator reported it.
+    const removedStake = 338_918_424n * TINYBAR;
+    const overCapStake = 2_325_499_581n * TINYBAR;
+    segmentsBody = {
+      scanId: "1764987200",
+      period: 20793,
+      scannedAt: "2026-12-06T02:13:20.000Z",
+      segments: [
+        { segment: "removed", accounts: 2962, stakeTinybar: removedStake.toString() },
+        { segment: "over-cap", accounts: 5497, stakeTinybar: overCapStake.toString() },
+      ],
+      totals: { accounts: 2962 + 5497, stakeTinybar: (removedStake + overCapStake).toString() },
+    };
+    try {
+      const html = await render(Home());
+      const shown = text(html);
+      expect(shown).toContain(`Earning nothing${hbarText(removedStake)} HBAR`);
+      expect(hbarText(removedStake)).toBe("338,918,424");
+      expect(shown).toContain(
+        "2,962 accounts are staked to removed nodes and 5,497 to nodes over their cap. Accounts ≥ 10,000 HBAR, crawl of 2026-12-06.",
+      );
+      expect(shown).not.toContain(`Nodes with room${withRoom} of`);
+
+      const allowed = new Set<string>([
+        ...FIXED_COPY,
+        "10,000", // the crawl's minimum balance, named in the label
+        String(meta.period),
+        ...meta.date.split("-"),
+        meta.fetchedAt.slice(11, 13),
+        meta.fetchedAt.slice(14, 16),
+        String(health.networkRate),
+        aprText(health.networkRate),
+        hbarText(removedStake),
+        grouped(2962n),
+        grouped(5497n),
+        ..."2026-12-06".split("-"),
+      ]);
+      for (const r of health.rows) {
+        for (const v of [String(r.nodeId), r.accountId, String(r.rate), aprText(r.rate)]) allowed.add(v);
+        for (const v of [hbarText(r.stakeRewarded), bpsText(r.fillBps), hbarText(r.room)]) allowed.add(v);
+        for (const v of (r.description ?? "").match(/\d[\d,.]*%?/g) ?? [])
+          allowed.add(v.replace(/[.,]$/, ""));
+      }
+      expect(numbers(html).filter((n) => !allowed.has(n))).toEqual([]);
+    } finally {
+      segmentsBody = undefined;
+    }
   });
 });
 

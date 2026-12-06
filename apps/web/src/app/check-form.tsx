@@ -14,7 +14,19 @@ export function CheckForm({ value = "" }: { value?: string }) {
           pattern="0\.0\.[1-9][0-9]{0,18}"
         />
       </label>
-      <button type="submit">Check</button>
+      <button type="submit">
+        Check
+        <svg className="arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path
+            d="M3 8h9.5M8.5 4l4 4-4 4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
     </form>
   );
 }

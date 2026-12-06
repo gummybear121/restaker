@@ -18,6 +18,19 @@ export interface CheckResponse {
   result: Wire<CheckResult>;
 }
 
+/**
+ * GET /v1/mainnet/segments (apps/api/src/segments/routes.ts): public totals from the newest account
+ * crawl of mainnet accounts holding at least 10,000 HBAR. Served only when the API has a database; a
+ * small bucket's count is "<5" and a withheld stake is null.
+ */
+export interface SegmentsResponse {
+  scanId: string;
+  period: number;
+  scannedAt: string;
+  segments: { segment: string; accounts: number | "<5"; stakeTinybar: string | null }[];
+  totals: { accounts: number; stakeTinybar: string };
+}
+
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number; message: string };
 
 export async function apiGet<T>(path: string): Promise<ApiResult<T>> {
