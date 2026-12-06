@@ -4,9 +4,21 @@ import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { capitalLedgerMessage, encodeLedgerMessage, periodOf } from "@restaker/core";
 import type { Db } from "@restaker/db";
-import { createDb, enqueueLedgerMessage } from "@restaker/db";
+import {
+  createDb,
+  enqueueLedgerMessage,
+  isControlKey,
+  KillSwitchError,
+  listControls,
+  setControl,
+} from "@restaker/db";
 import {
   awsKms,
+  confirmPayoutTrigger,
+  fetchAccount,
+  fetchNetworkNodes,
+  PAYOUT_TRIGGER_METHODS,
+  type PayoutTriggerMethod,
   checkLedgerTopic,
   confirmLedgerMessage,
   createLedgerTopic,
@@ -25,6 +37,15 @@ import { formatCheck, runCheck } from "./jobs/check.ts";
 import { runAccountCrawl } from "./jobs/crawl-accounts.ts";
 import { accountIdHolderRef, dbReconcileStore, runReconcile, saltedHolderRef } from "./jobs/reconcile.ts";
 import { runReserveMonitor } from "./jobs/reserve-monitor.ts";
+import { dbPayoutTriggerStore, runPayoutKeeper } from "./jobs/payout-keeper.ts";
+import {
+  dbProposalStore,
+  mirrorAccountSource,
+  runProposals,
+  SigningWindowClosedError,
+} from "./jobs/propose.ts";
+import { StaleSnapshotError } from "./jobs/crawl-accounts.ts";
+import { loadArchivedSnapshot } from "./jobs/report.ts";
 import { importArchive } from "./jobs/db-import.ts";
 import { runHealth } from "./jobs/health.ts";
 import { queueHcsCost } from "./jobs/ledger-costs.ts";
@@ -63,7 +84,13 @@ const USAGE = `restaker-agent <command>
                                              weekly crawl of accounts at or above the minimum, classified against today's
                                              snapshot; prints segment totals and stake per removed node_id. ~1,057 pages
                                              of 100 at ≤10 req/s when --all. Only a whole crawl is stored (DATABASE_URL)
-  health                                     period, archive, mirror lag, outbox and agent balance checks
+  health                                     period, archive, mirror lag, outbox, agent balance and runway, KMS,
+                                             formula drift, node events and 0.0.800 reserve checks
+  control [proposals|fee_pulls on|off --reason TEXT --actor NAME]
+                                             kill switch: list both switches, or turn one on or off (audited)
+  propose [--now ISO]                        write today's proposals (wf-v1) after the snapshot (DATABASE_URL)
+  payout-keeper [--execute] [--method M]     trigger payouts that protect fees and the 365-day window; dry run
+                                             unless --execute (DATABASE_URL, AGENT_ACCOUNT_ID, KMS_OPERATOR_KEY_ID)
   ledger-write                               one HCS ledger outbox pass: confirm submitted, then sign (KMS) and send pending.
                                              Needs DATABASE_URL, AGENT_ACCOUNT_ID, LEDGER_TOPIC_ID, KMS_LEDGER_KEY_ID
   ledger-costs [--period N]                  queue the cost:hcs message for a finished period (default: yesterday)
@@ -228,6 +255,123 @@ export async function main(argv: string[]): Promise<number> {
         );
         return conflict ? 2 : 0;
       } finally {
+        await conn.close();
+      }
+    }
+    case "control": {
+      if (!config.databaseUrl) {
+        process.stderr.write("control needs DATABASE_URL\n");
+        return 64;
+      }
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: { reason: { type: "string" }, actor: { type: "string" } },
+      });
+      const conn = createDb(config.databaseUrl);
+      try {
+        if (positionals.length === 0) {
+          log.info({ controls: await listControls(conn.db) }, "operator controls");
+          return 0;
+        }
+        const [key, state] = positionals;
+        if (
+          !key ||
+          !isControlKey(key) ||
+          (state !== "on" && state !== "off") ||
+          !values.reason ||
+          !values.actor
+        ) {
+          process.stderr.write("usage: control <proposals|fee_pulls> <on|off> --reason TEXT --actor NAME\n");
+          return 64;
+        }
+        const control = await setControl(conn.db, key, {
+          enabled: state === "on",
+          reason: values.reason,
+          actor: values.actor,
+        });
+        log.warn({ control }, `control ${key} ${state}`);
+        return 0;
+      } finally {
+        await conn.close();
+      }
+    }
+    case "propose": {
+      if (!config.databaseUrl) {
+        process.stderr.write("propose needs DATABASE_URL\n");
+        return 64;
+      }
+      const { values } = parseArgs({ args: rest, options: { now: { type: "string" } } });
+      const conn = createDb(config.databaseUrl);
+      try {
+        const summary = await runProposals(
+          {
+            archive,
+            store: dbProposalStore(conn.db),
+            accounts: mirrorAccountSource(buildMirror(log, config.mirrorSources)),
+          },
+          values.now ? { now: new Date(values.now) } : {},
+        );
+        log.info(summary, "propose");
+        return 0;
+      } catch (e) {
+        if (
+          e instanceof KillSwitchError ||
+          e instanceof SigningWindowClosedError ||
+          e instanceof StaleSnapshotError
+        ) {
+          log.warn({ err: e.message }, "propose refused");
+          return 75;
+        }
+        throw e;
+      } finally {
+        await conn.close();
+      }
+    }
+    case "payout-keeper": {
+      const { values } = parseArgs({
+        args: rest,
+        options: { execute: { type: "boolean" }, method: { type: "string" } },
+      });
+      const { databaseUrl, agentAccountId, ledger } = config;
+      if (!databaseUrl || !agentAccountId || !ledger.kmsOperatorKeyId) {
+        process.stderr.write("payout-keeper needs DATABASE_URL, AGENT_ACCOUNT_ID and KMS_OPERATOR_KEY_ID\n");
+        return 64;
+      }
+      const method = values.method;
+      if (method !== undefined && !(PAYOUT_TRIGGER_METHODS as readonly string[]).includes(method)) {
+        process.stderr.write(`--method must be one of ${PAYOUT_TRIGGER_METHODS.join(", ")}\n`);
+        return 64;
+      }
+      const mirror =
+        ledger.network === "mainnet"
+          ? buildMirror(log, config.mirrorSources)
+          : new Mirror([publicMirror("testnet")]);
+      const sender = sdkSender(ledger.network);
+      const conn = createDb(databaseUrl);
+      try {
+        const latest = archive.periods().at(-1);
+        const report = await runPayoutKeeper(
+          {
+            store: dbPayoutTriggerStore(conn.db),
+            account: async (id) => (await fetchAccount(mirror, id)).account,
+            liveNodeIds: async () =>
+              latest === undefined
+                ? new Set((await fetchNetworkNodes(mirror)).map((n) => n.node_id))
+                : new Set(loadArchivedSnapshot(archive, latest).nodes.map((n) => n.nodeId)),
+            payer: agentAccountId,
+            submitNodeAccountId: LEDGER_SUBMIT_NODE,
+            signer: await kmsSigner(awsKms(ledger.awsRegion), ledger.kmsOperatorKeyId),
+            ...(method ? { method: method as PayoutTriggerMethod } : {}),
+            send: (bytes) => sender.send(bytes),
+            confirm: (tx, account) => confirmPayoutTrigger(mirror, tx, account),
+          },
+          { now: new Date(), dryRun: !values.execute, confirmAfterMs: 15_000 },
+        );
+        log[report.failed.length > 0 ? "warn" : "info"](report, "payout-keeper");
+        return 0;
+      } finally {
+        sender.close();
         await conn.close();
       }
     }
