@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { StakingConfig } from "./config.ts";
 import { DEFAULT_STAKING_CONFIG } from "./config.ts";
+import type { Account } from "./mirror/schemas.ts";
 import type { Period, RatePerHbar, Tinybar } from "./units.ts";
 import { mirrorTimestampSeconds, periodOf, wholeHbar } from "./units.ts";
 
@@ -15,6 +16,11 @@ import { mirrorTimestampSeconds, periodOf, wholeHbar } from "./units.ts";
  * The division must be exact. A remainder means a wrong stake, a node change or a multi-period payout,
  * and the observation is rejected, never rounded. Verified on 0.0.10928850: its 2026-12-05 payout over
  * its whole HBAR at 2026-12-04 00:00 UTC is exactly 2401, node 20's published reward_rate_start.
+ *
+ * Exactness does not prove the node. Today's staked_node_id says nothing about the past, and the
+ * mirror's CRYPTOUPDATEACCOUNT search misses updates (see oracleObservations), so the node is read from
+ * the account's own history at both ends of the period. Found 2026-12-06: 0.0.1892873, on node 4 now,
+ * was on node 1 until 2026-08-31 and divided exactly at node 1's rates (3680 for period 20464).
  */
 export const RewardsPageSchema = z.object({
   rewards: z.array(
@@ -31,6 +37,31 @@ export const BalancesPageSchema = z.object({
   timestamp: z.string().nullable(),
   balances: z.array(z.object({ account: z.string(), balance: z.bigint() })),
 });
+
+/**
+ * An account as it stood at 00:00 UTC of a period: GET /api/v1/accounts/{id}?timestamp=lte:<start>.
+ * The mirror serves staking fields from the account's history, and the same balance /balances serves
+ * for that instant (checked on mainnet 2026-12-06 for 0.0.10928850 and 0.0.1892873).
+ */
+export interface AccountAtStart {
+  balance: Tinybar;
+  stakedNodeId: number | null;
+  declineReward: boolean;
+  /** The mirror's stake_period_start, as a period; null when the account has none. */
+  stakePeriodStart: Period | null;
+}
+
+export function accountAtStart(account: Account): AccountAtStart {
+  return {
+    balance: account.balance.balance,
+    stakedNodeId: account.staked_node_id,
+    declineReward: account.decline_reward,
+    stakePeriodStart:
+      account.stake_period_start === null
+        ? null
+        : periodOf(mirrorTimestampSeconds(account.stake_period_start)),
+  };
+}
 
 export interface RewardPayout {
   timestamp: string;
@@ -95,16 +126,37 @@ export interface OracleRejection {
 }
 
 /**
- * Observations for one oracle account. `nodeId` is the node it is staked to; periods before
- * `stakedSince` (the account's last staking change, if known) are rejected because the node may differ.
+ * Why the account at the start of `period` cannot back an oracle for `nodeId`, or undefined if it can.
+ */
+function stakingMismatch(at: AccountAtStart, nodeId: number, period: Period): string | undefined {
+  if (at.stakedNodeId !== nodeId) {
+    const was = at.stakedNodeId === null ? "not staked to a node" : `staked to node ${at.stakedNodeId}`;
+    return `${was} at the start of period ${period}, not node ${nodeId}`;
+  }
+  if (at.declineReward) return `declined rewards at the start of period ${period}`;
+  return undefined;
+}
+
+/**
+ * Observations of node `nodeId` from one account. The payout made in period p + 1 that pays period p
+ * alone is used only if the account's history shows, at 00:00 UTC of both p and p + 1:
+ *   - staked to `nodeId` and not declining rewards. A node change during p restarts the account's
+ *     stake period, so p earns nothing and no single-period payout follows; a change in p + 1 before
+ *     the payout pays p at the old node, which the p + 1 reading still shows;
+ *   - at p + 1, stake_period_start = p − 1: the network itself last rewarded it in p, so the next
+ *     payout covers p alone (not inferred only from payout timestamps).
+ * Then rate = payout ÷ wholeHbar(balance at the start of p), exact and not above the maximum.
+ *
+ * Why not the last CRYPTOUPDATEACCOUNT: the mirror's `account.id` search covers payers and transfers
+ * only, so an update paid by another account without a reward transfer is invisible, and the search
+ * returns empty pages with a `next` link that a `limit=1` read stops at (2026-12-06, 0.0.1892873).
  */
 export function oracleObservations(input: {
   accountId: string;
   nodeId: number;
   payouts: readonly RewardPayout[];
-  /** Balance at 00:00 UTC of a period, tinybar; undefined when unknown. */
-  balanceAtStart: (period: Period) => Tinybar | undefined;
-  stakedSince?: Period;
+  /** The account at 00:00 UTC of a period; undefined when unknown or not read. */
+  accountAtStart: (period: Period) => AccountAtStart | undefined;
   config?: StakingConfig;
 }): { observations: OracleObservation[]; rejections: OracleRejection[] } {
   const observations: OracleObservation[] = [];
@@ -112,15 +164,34 @@ export function oracleObservations(input: {
   for (const p of singlePeriodPayouts(input.payouts)) {
     const reject = (reason: string) =>
       rejections.push({ period: p.period, payoutTimestamp: p.timestamp, reason });
-    if (input.stakedSince !== undefined && p.period < input.stakedSince) {
-      reject(`before the account's last staking change (period ${input.stakedSince})`);
+    const start = input.accountAtStart(p.period);
+    if (start === undefined) {
+      reject(`account at the start of period ${p.period} unknown`);
       continue;
     }
-    const balance = input.balanceAtStart(p.period);
-    if (balance === undefined) {
-      reject("balance at period start unknown");
+    const before = stakingMismatch(start, input.nodeId, p.period);
+    if (before !== undefined) {
+      reject(before);
       continue;
     }
+    const end = input.accountAtStart(p.period + 1);
+    if (end === undefined) {
+      reject(`account at the start of period ${p.period + 1} unknown`);
+      continue;
+    }
+    const after = stakingMismatch(end, input.nodeId, p.period + 1);
+    if (after !== undefined) {
+      reject(after);
+      continue;
+    }
+    if (end.stakePeriodStart !== p.period - 1) {
+      reject(
+        `not a single-period payout: stake_period_start at the start of period ${p.period + 1} is ` +
+          `${end.stakePeriodStart ?? "none"}, not ${p.period - 1}`,
+      );
+      continue;
+    }
+    const balance = start.balance;
     const r = rateFromPayout(p.amount, balance, input.config);
     if (!r.ok) {
       reject(r.reason);
@@ -141,7 +212,7 @@ export function oracleObservations(input: {
 
 /**
  * Merges observations into one rate per (node, period). Two oracles that disagree on the same node and
- * period are both dropped and reported: an exact division can still hide a wrong node assumption.
+ * period are both dropped and reported: they mean a rule above is still missing something.
  */
 export function mergeOracleRates(observations: readonly OracleObservation[]): {
   rates: Map<number, Map<Period, RatePerHbar>>;
