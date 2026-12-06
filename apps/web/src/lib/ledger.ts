@@ -265,14 +265,19 @@ export function ledgerSections(entries: readonly LedgerEntry[]): LedgerSections 
  * pdFrom + 1 .. pdTo + 1 ("later"). The first assessment after a move also uses the snapshot of
  * pdFrom, the rates of the switch day it nets as `forfeitNet` ("first"). A non-zero forfeitNet means
  * the first; zero can be either (leaving a removed node forfeits nothing), so both are tried.
+ * Messages that state their range (basisFrom..basisTo, inclusive) are checked against exactly that
+ * window ("published"); the two guesses are only for messages without it.
  */
 export interface BasisWindow {
-  kind: "first" | "later";
+  kind: "published" | "first" | "later";
   from: number;
   to: number;
 }
 
 export function feeBasisWindows(m: Msg<"fee_assessed">): BasisWindow[] {
+  if (m.basisFrom !== undefined && m.basisTo !== undefined) {
+    return [{ kind: "published", from: m.basisFrom, to: m.basisTo }];
+  }
   const first: BasisWindow = { kind: "first", from: m.pdFrom, to: m.pdTo + 1 };
   const later: BasisWindow = { kind: "later", from: m.pdFrom + 1, to: m.pdTo + 1 };
   return BigInt(m.forfeitNet) === 0n ? [later, first] : [first];

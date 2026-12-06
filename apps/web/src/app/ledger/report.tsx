@@ -257,7 +257,9 @@ export function LedgerReport({ replay: r, basis }: { replay: LedgerReplay; basis
             the archive digests of the snapshots it used, in period order. This page rebuilds that root from
             the <code>snapshot</code> messages on this topic, independently of Restaker. The rate a node paid
             in period p is published in the snapshot of p + 1, so an assessment of periods a–b rests on the
-            snapshots a + 1 to b + 1, and the first assessment after a move also on the snapshot of a.
+            snapshots a + 1 to b + 1, and the first assessment after a move also on the snapshot of a. Newer
+            assessments state the range they used (<code>basisFrom</code>–<code>basisTo</code>), and the root
+            is rebuilt over exactly that range.
           </p>
           <Table
             caption="Fee assessments, collections against them and the basis check"

@@ -236,6 +236,11 @@ describe("fee basis windows", () => {
       { kind: "first", from: 20792, to: 20794 },
     ]);
   });
+
+  it("uses exactly the published range when the message states basisFrom..basisTo", () => {
+    const stated = { ...feeMsg(HOLDER, [SHA_20792]), basisFrom: 20792, basisTo: 20792 };
+    expect(feeBasisWindows(stated)).toEqual([{ kind: "published", from: 20792, to: 20792 }]);
+  });
 });
 
 describe("checkFeeBases", () => {
