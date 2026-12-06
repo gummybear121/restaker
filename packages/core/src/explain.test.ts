@@ -377,3 +377,18 @@ describe("explanationPrompt", () => {
     expect(system).not.toContain(snapshotHash);
   });
 });
+
+describe("checker pick wording", () => {
+  it("labels a checker pick as the rule's pick, and a stored proposal as a proposed move", () => {
+    const check = checkAccount(removed, snapshot);
+    const proposal = allocateWfV1({ snapshot, snapshotHash, clients: [asClient(removed)] }).proposals[0];
+    if (!proposal) throw new Error("expected a proposal for the removed-node account");
+    const asPick = templateExplanation(
+      buildDecisionFacts({ check, proposal, snapshotHash, checkerPick: true }),
+    );
+    const asProposal = templateExplanation(buildDecisionFacts({ check, proposal, snapshotHash }));
+    expect(asPick.explanation.steps.join(" ")).toContain("The rule's pick: ");
+    expect(asProposal.explanation.steps.join(" ")).toContain("Proposed move: ");
+    expect(buildDecisionFacts({ check, snapshotHash, checkerPick: true }).checkerPick).toBeUndefined();
+  });
+});

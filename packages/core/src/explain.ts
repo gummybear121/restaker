@@ -88,6 +88,8 @@ export interface DecisionFacts {
   /** Nodes with room for the whole stake under the buffer. */
   eligibleTargets: string | null;
   move: MoveFacts | null;
+  /** Set when `move` is the free checker's pick for display, not a stored allocator proposal. */
+  checkerPick?: true;
   rules: {
     staleAfterDays: string;
     forfeitAfterDays: string;
@@ -108,6 +110,8 @@ export interface DecisionFactsInput {
   snapshotHash?: string;
   /** Parameters the check and allocator ran with. */
   params?: AllocatorParams;
+  /** The proposal is the checker's pick shown to a visitor, not one the allocator stored. */
+  checkerPick?: boolean;
 }
 
 const days = (d: bigint | number | undefined): string | null =>
@@ -168,6 +172,7 @@ export function buildDecisionFacts(input: DecisionFactsInput): DecisionFacts {
     pendingRewardPhantom: check?.pendingRewardPhantom ?? false,
     eligibleTargets: check ? String(check.targets.length) : null,
     move,
+    ...(input.checkerPick && move ? { checkerPick: true as const } : {}),
     rules: {
       staleAfterDays: String(STALE_DAYS),
       forfeitAfterDays: String(FORFEIT_AFTER_DAYS),
@@ -435,7 +440,7 @@ function decision(f: DecisionFacts): string[] {
   const m = f.move;
   if (m) {
     const lines = [
-      `Proposed move: ${m.stakeHbar} HBAR from node ${m.fromNodeId} to ${nodeName(m.toNodeId, m.toNodeAccountId)}, projected to pay ${m.newApr} APR after the move.`,
+      `${f.checkerPick ? "The rule's pick" : "Proposed move"}: ${m.stakeHbar} HBAR from node ${m.fromNodeId} to ${nodeName(m.toNodeId, m.toNodeAccountId)}, projected to pay ${m.newApr} APR after the move.`,
     ];
     if (m.forfeitHbar === "0")
       lines.push(`${noForfeit(f)} The projected gain is about ${m.dailyGainHbar} HBAR a day.`);

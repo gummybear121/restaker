@@ -125,6 +125,17 @@ button:disabled {
   margin: 0 0 0.75rem;
   padding-left: 1.1rem;
 }
+.why {
+  margin: 1.5rem 0;
+}
+.why ul {
+  margin: 0 0 0.75rem;
+  padding-left: 1.1rem;
+}
+/* The disclaimer carries a 64-character snapshot hash. */
+.wrap-anywhere {
+  overflow-wrap: anywhere;
+}
 dl {
   display: grid;
   grid-template-columns: max-content 1fr;

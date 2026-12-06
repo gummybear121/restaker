@@ -1,25 +1,32 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ReactElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   AccountSchema,
+  allocateWfV1,
+  buildDecisionFacts,
   buildSnapshot,
   checkAccount,
   type CheckResult,
+  type DecisionFacts,
   DEFAULT_STAKING_CONFIG,
+  NOT_ADVICE,
   nodeHealth,
   parseMirrorJson,
   periodDate,
+  templateExplanation,
   toWire,
+  WF_V1_ALGO_VERSION,
   WF_V1_PARAMS,
 } from "@restaker/core";
 import Check from "../app/check/page.tsx";
+import { MoveStep } from "../app/onboarding/move-step.tsx";
 import Onboarding from "../app/onboarding/page.tsx";
 import Home from "../app/page.tsx";
-import type { CheckResponse, NodesResponse, SnapshotMeta } from "./api.ts";
+import { apiGet, type CheckResponse, type NodesResponse, type SnapshotMeta } from "./api.ts";
 
 /**
  * Golden UI numbers (build plan Phase 3 test plan): every number the checker and the node-health page
@@ -127,16 +134,27 @@ function definitions(html: string): Map<string, string> {
 /**
  * Every number-like token in the page's <main>. Each must be an engine value (or copied from the
  * snapshot, like node descriptions) or one of the page's fixed figures; anything else is a number the
- * engine did not produce.
+ * engine did not produce. The snapshot hash and the algo version ("wf-v1"), which the explanation's
+ * disclaimer prints, are identifiers, not numbers: they are cut out before the scan.
  */
 function numbers(html: string): string[] {
   const main = html.split("<main")[1]?.split("</main>")[0] ?? "";
+  return numberTokens(`<main${main}`);
+}
+
+function numberTokens(fragment: string): string[] {
   // Close each block-level element with a space, so text from adjacent cells does not run together.
-  const blocks = `<main${main}`.replace(
-    /<\/(td|th|dt|dd|p|li|h\d|caption|label|button|div|section|strong)>/g,
-    " ",
-  );
-  return (text(blocks).match(/\d[\d,.]*%?/g) ?? []).map((t) => t.replace(/[.,]$/, ""));
+  const blocks = fragment.replace(/<\/(td|th|dt|dd|p|li|h\d|caption|label|button|div|section|strong)>/g, " ");
+  const shown = text(blocks).split(meta.sha256).join(" ").split(WF_V1_ALGO_VERSION).join(" ");
+  return (shown.match(/\d[\d,.]*%?/g) ?? []).map((t) => t.replace(/[.,]$/, ""));
+}
+
+/** The "Why this node" section, or undefined when the page has none. */
+function whySection(html: string): string | undefined {
+  const start = html.indexOf('<section class="why"');
+  if (start < 0) return undefined;
+  const end = html.indexOf("</section>", start);
+  return end < 0 ? undefined : html.slice(start, end + "</section>".length);
 }
 
 async function render(page: Promise<ReactElement>): Promise<string> {
@@ -349,5 +367,183 @@ describe("golden UI numbers: step 1 of /onboarding", () => {
       `${r.currentRate} tinybar per HBAR per day (${aprText(r.currentRate)} a year), against the full ${r.networkRate} (${aprText(r.networkRate)})`,
     );
     expect(text(html)).toContain(snapshotNoteText);
+  });
+});
+
+describe('golden UI numbers: "Why this node" (template explanation of the rule\'s pick)', () => {
+  const ID = /\b\d+\.\d+\.\d+\b/g;
+
+  /**
+   * The engine's own decision for the account: its check plus the wf-v1 allocator's proposal, with the
+   * API's snapshot hash. The web builds its facts from the check's wire form instead (lib/explain.ts);
+   * the rendered text must equal the template for these facts.
+   */
+  function engineFacts(id: string): DecisionFacts {
+    const a = account(id);
+    const check = checks.get(id);
+    if (!check) throw new Error(`no engine result for ${id}`);
+    const alloc = allocateWfV1({
+      snapshot,
+      snapshotHash: meta.sha256,
+      clients: [
+        {
+          clientId: a.account,
+          accountId: a.account,
+          stakedNodeId: a.staked_node_id,
+          stake: a.balance.balance,
+          declineReward: a.decline_reward,
+        },
+      ],
+    });
+    const proposal = alloc.proposals[0];
+    if (!proposal) throw new Error(`the allocator made no proposal for ${id}`);
+    return buildDecisionFacts({ check, proposal, snapshotHash: meta.sha256, checkerPick: true });
+  }
+
+  /** The facts' number tokens: display strings and node IDs, not account IDs, the date or the hash. */
+  function factNumbers(f: DecisionFacts): Set<string> {
+    const out = new Set<string>();
+    const walk = (v: unknown): void => {
+      if (typeof v === "number") out.add(String(v));
+      else if (typeof v === "string") {
+        if ([f.snapshotHash, f.date, f.algoVersion].includes(v) || /^\d+\.\d+\.\d+$/.test(v)) return;
+        for (const t of v.match(/\d[\d,.]*%?/g) ?? []) out.add(t);
+      } else if (v !== null && typeof v === "object") Object.values(v).forEach(walk);
+    };
+    walk(f);
+    return out;
+  }
+
+  /** Number tokens of rendered explanation text, without account IDs and the snapshot date. */
+  function explanationNumbers(fragment: string): string[] {
+    const cut = fragment.replace(ID, " ").split(meta.date).join(" ");
+    return numberTokens(cut);
+  }
+
+  /** Every figure in the facts, formatted here independently from the engine's bigints. */
+  function expectFactsMatchEngine(f: DecisionFacts, r: CheckResult): void {
+    const pick = r.targets[0];
+    if (!pick) throw new Error("no target");
+    expect(f).toMatchObject({
+      algoVersion: WF_V1_ALGO_VERSION,
+      snapshotHash: meta.sha256,
+      date: meta.date,
+      accountId: r.accountId,
+      segment: r.segment,
+      verdict: "move",
+      outcome: "proposed",
+      stakeHbar: grouped(r.stakeHbar),
+      networkApr: aprText(r.networkRate),
+      currentApr: aprText(r.currentRate),
+      currentNodeId: r.stakedNodeId,
+      currentNodeAccountId: r.nodeAccountId ?? null,
+      lossPerDayHbar: hbarText(r.lossPerDay),
+      lossPerYearHbar: hbarText(r.lossPerYear),
+      switchCostHbar: hbarText(r.switchCost),
+      breakevenDays: r.breakevenDays === undefined ? null : grouped(r.breakevenDays),
+      eligibleTargets: String(r.targets.length),
+      move: {
+        fromNodeId: r.stakedNodeId,
+        fromNodeRemoved: r.segment === "removed",
+        // The rule's pick on the page is the first target; the allocator picked the same node.
+        toNodeId: pick.nodeId,
+        toNodeAccountId: pick.accountId,
+        stakeHbar: grouped(r.stakeHbar),
+        oldApr: aprText(r.currentRate),
+        newApr: aprText(r.networkRate),
+        dailyGainHbar: hbarText(r.lossPerDay),
+        yearlyGainHbar: hbarText(r.lossPerDay * 365n),
+        forfeitHbar: hbarText(r.switchCost),
+        breakevenDays: r.breakevenDays === undefined ? null : grouped(r.breakevenDays),
+      },
+    });
+  }
+
+  /** The section shows the template for `facts`, and every number in it is one of the facts. */
+  function expectSectionExplains(section: string | undefined, f: DecisionFacts): void {
+    if (section === undefined) throw new Error('no "Why this node" section');
+    const t = templateExplanation(f);
+    const blocks = [...section.matchAll(/<(h2|p|li)\b[^>]*>(.*?)<\/\1>/gs)].map((m) => text(m[2] ?? ""));
+    expect(blocks).toEqual(["Why this node", t.explanation.summary, ...t.explanation.steps, t.disclaimer]);
+    expect(text(section)).toContain(NOT_ADVICE);
+    expect(t.disclaimer.startsWith(NOT_ADVICE)).toBe(true);
+
+    const allowed = factNumbers(f);
+    const shown = explanationNumbers(section);
+    expect(shown.length).toBeGreaterThan(4); // the scan does see the text
+    expect(shown.filter((n) => !allowed.has(n))).toEqual([]);
+    // numbersUsed lists exactly the numbers the summary and steps write (percent signs aside).
+    const written = explanationNumbers(
+      [t.explanation.summary, ...t.explanation.steps].map((l) => `<p>${l}</p>`).join(""),
+    ).map((n) => n.replace(/%$/, ""));
+    expect([...new Set(written)]).toEqual(t.explanation.numbersUsed);
+  }
+
+  it("0.0.10223690 on /check: node 49 (0.0.52), every number from the facts, facts equal the engine", async () => {
+    const r = checks.get("0.0.10223690");
+    if (!r) throw new Error("no engine result");
+    const f = engineFacts(r.accountId);
+    expectFactsMatchEngine(f, r);
+    // Anchors from the engine's own golden test.
+    expect(f.move).toMatchObject({ toNodeId: 49, toNodeAccountId: "0.0.52", dailyGainHbar: "53" });
+    expect(f).toMatchObject({ stakeHbar: "1,074,882", lossPerYearHbar: "19,487", currentApr: "0.00%" });
+
+    const html = await checkPage(r.accountId);
+    const section = whySection(html);
+    expectSectionExplains(section, f);
+    expect(text(section ?? "")).toContain("The rule's pick: 1,074,882 HBAR from node 27 to node 49 (0.0.52)");
+    expect(text(section ?? "")).toContain(`snapshot ${meta.sha256}`);
+  });
+
+  it("no section when no node has room (0.0.10928850) or there is no move (0.0.800)", async () => {
+    for (const id of ["0.0.10928850", "0.0.800"]) {
+      const html = await checkPage(id);
+      expect(whySection(html), id).toBeUndefined();
+      expect(text(html)).not.toContain("Why this node");
+      expect(text(html)).not.toContain(NOT_ADVICE);
+    }
+  });
+
+  /** Step 3 of /onboarding, as the flow renders it once consent is recorded. */
+  async function moveStep(id: string, residence: string): Promise<string> {
+    const res = await apiGet<CheckResponse>(`/v1/mainnet/accounts/${id}/check`);
+    if (!res.ok) throw new Error(res.message);
+    return renderToString(
+      createElement(MoveStep, {
+        accountId: id,
+        check: res.data.result,
+        snapshotHash: res.data.snapshot.sha256,
+        ledger: "no",
+        residence,
+      }),
+    );
+  }
+
+  it("onboarding step 3 explains the rule's pick, the same as /check", async () => {
+    const r = checks.get("0.0.10223690");
+    if (!r) throw new Error("no engine result");
+    const html = await moveStep(r.accountId, "GB");
+    expect(text(html)).toContain("(the rule's pick)");
+    expectSectionExplains(whySection(html), engineFacts(r.accountId));
+    expect(whySection(html)).toBe(whySection(await checkPage(r.accountId)));
+  });
+
+  it("onboarding step 3 shows no explanation where recommendations are refused (Nigeria)", async () => {
+    const id = "0.0.10223690";
+    const t = templateExplanation(engineFacts(id));
+    for (const residence of ["NG", ""]) {
+      const html = await moveStep(id, residence);
+      expect(whySection(html), residence).toBeUndefined();
+      const shown = text(html);
+      expect(shown).not.toContain("Why this node");
+      expect(shown).not.toContain(t.explanation.summary);
+      for (const step of t.explanation.steps) expect(shown).not.toContain(step);
+      expect(shown).not.toContain(NOT_ADVICE);
+      expect(shown).not.toContain(meta.sha256);
+      expect(shown).not.toContain("the rule's pick");
+    }
+    expect(text(await moveStep(id, "NG"))).toContain(
+      "Personalised recommendations are not offered to residents of Nigeria",
+    );
   });
 });

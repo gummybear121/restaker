@@ -131,7 +131,7 @@ export default async function Onboarding({ searchParams }: Props) {
   return (
     <main>
       <Intro />
-      <OnboardingFlow accountId={r.accountId} targets={r.targets}>
+      <OnboardingFlow accountId={r.accountId} check={r} snapshotHash={res.data.snapshot.sha256}>
         {summary}
         <p className="small">
           <a href="/onboarding">Start again with another account</a>

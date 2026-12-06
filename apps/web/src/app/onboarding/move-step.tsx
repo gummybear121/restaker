@@ -1,16 +1,27 @@
 "use client";
 
-import { useState } from "react";
-import { type CheckTarget, type LedgerSecured, recommendationGate, type Wire } from "@restaker/core";
+import { useMemo, useState } from "react";
+import {
+  type CheckResult,
+  type CheckTarget,
+  type LedgerSecured,
+  recommendationGate,
+  type Wire,
+} from "@restaker/core";
+import { explainPick } from "../../lib/explain.ts";
 import { hbar, percentBps } from "../../lib/format.ts";
 import { MIRROR_ORIGIN, moveHref, moveRoute } from "../../lib/onboarding.ts";
+import { WhyThisNode } from "../why-this-node.tsx";
 
 /** Same switch as the move page: it signs on testnet unless the build says mainnet. */
 const MOVE_NETWORK = process.env["NEXT_PUBLIC_RESTAKER_NETWORK"] === "mainnet" ? "mainnet" : "testnet";
 
 interface Props {
   accountId: string;
-  targets: Wire<CheckTarget>[];
+  /** The API's check result; its targets are the nodes with room, least full first. */
+  check: Wire<CheckResult>;
+  /** The snapshot's content address, shown in the explanation's disclaimer. */
+  snapshotHash: string;
   ledger: LedgerSecured;
   /** Declared country of residence (ISO 3166-1 alpha-2), from the consent record. */
   residence: string;
@@ -19,10 +30,17 @@ interface Props {
 /**
  * Step 3: pick any eligible node, then move on /move or by hand. Where personalised recommendations are
  * allowed, the rule's pick comes first and is preselected. Where they are not (Section 3.8: Nigeria),
- * there is no pick and no preselection: every node with room, in node-ID order.
+ * there is no pick and no preselection: every node with room, in node-ID order, and no "Why this node"
+ * explanation: it is not even built.
  */
-export function MoveStep({ accountId, targets, ledger, residence }: Props) {
+export function MoveStep({ accountId, check, snapshotHash, ledger, residence }: Props) {
   const recommend = recommendationGate(residence).allowed;
+  const targets = check.targets;
+  // The rule's pick explained by the deterministic template (lib/explain.ts); no LLM is called.
+  const explained = useMemo(
+    () => (recommend ? explainPick(check, snapshotHash) : null),
+    [recommend, check, snapshotHash],
+  );
   const rows = recommend ? targets : [...targets].sort((a, b) => a.nodeId - b.nodeId);
   const [picked, setPicked] = useState<number | null>(recommend ? (rows[0]?.nodeId ?? null) : null);
   const target = rows.find((t) => t.nodeId === picked);
@@ -109,6 +127,7 @@ export function MoveStep({ accountId, targets, ledger, residence }: Props) {
           </tbody>
         </table>
       </div>
+      {explained && <WhyThisNode explained={explained} />}
 
       {!target ? (
         <p className="muted">Pick a node above to see how to move to it.</p>

@@ -1,8 +1,10 @@
 import type { CheckResponse } from "../../lib/api.ts";
 import { apiGet } from "../../lib/api.ts";
+import { explainPick } from "../../lib/explain.ts";
 import { ACCOUNT_ID, apr, hbar, percentBps, SEGMENT_TEXT } from "../../lib/format.ts";
 import { CheckForm } from "../check-form.tsx";
 import { SnapshotNote } from "../snapshot-note.tsx";
+import { WhyThisNode } from "../why-this-node.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +49,8 @@ export default async function Check({ searchParams }: Props) {
   const r = res.data.result;
   const seg = SEGMENT_TEXT[r.segment] ?? { title: r.segment, good: true };
   const losing = BigInt(r.lossPerYear) > 0n;
+  // Template text only (lib/explain.ts): null unless the verdict is "move" and some node has room.
+  const explained = explainPick(r, res.data.snapshot.sha256);
   return (
     <main>
       <h1>Account {r.accountId}</h1>
@@ -139,6 +143,7 @@ export default async function Check({ searchParams }: Props) {
                 You change your staked node yourself, in your wallet; the move costs a network fee of about
                 $0.0002.
               </p>
+              {explained && <WhyThisNode explained={explained} />}
             </>
           )}
         </>
