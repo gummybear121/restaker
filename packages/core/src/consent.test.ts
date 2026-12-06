@@ -14,6 +14,7 @@ import {
   type GeoGateConfig,
   ISO_3166_ALPHA2,
   isCountryCode,
+  LEDGER_CODE_DISCLOSURE,
   recommendationGate,
   sha256Hex,
   TERMS_VERSION,
@@ -250,5 +251,38 @@ describe("recommendation gate (Section 3.8: no personalised recommendations for 
   it("refuses an unknown country and leaves geoGate unchanged", () => {
     expect(recommendationGate("XK")).toMatchObject({ allowed: false, reason: "unknown-country" });
     expect(geoGate("NG", "free")).toEqual({ allowed: true });
+  });
+});
+
+describe("ledger identity choice", () => {
+  const base = {
+    accountId: "0.0.10223690",
+    disclosures: disclosuresFor("free").map((d) => d.id),
+    residence: "DE",
+    tier: "free" as const,
+    ledgerSecured: "no" as const,
+    at: new Date("2026-12-06T10:00:00.000Z"),
+  };
+
+  it("records the holder's choice and changes the hash", async () => {
+    const without = createConsentRecord(base);
+    const code = createConsentRecord({ ...base, ledgerIdentity: "code" });
+    expect(code.ledgerIdentity).toBe("code");
+    expect("ledgerIdentity" in without).toBe(false);
+    expect(await consentHash(code)).not.toBe(await consentHash(without));
+  });
+
+  it("keeps the hash of a record made before the choice existed", () => {
+    expect(canonicalConsentJson(createConsentRecord(base))).not.toContain("ledgerIdentity");
+  });
+
+  it("rejects an unknown choice", () => {
+    expect(() =>
+      ConsentRecordSchema.parse({ ...createConsentRecord(base), ledgerIdentity: "anonymous" }),
+    ).toThrow();
+  });
+
+  it("says plainly that a code is not full anonymity", () => {
+    expect(LEDGER_CODE_DISCLOSURE).toContain("not full anonymity");
   });
 });

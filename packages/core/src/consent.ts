@@ -175,6 +175,20 @@ export function disclosuresFor(tier: Tier): readonly Disclosure[] {
 
 export const ConsentTierSchema = z.enum(["free", "paid"]);
 /** Answer to "Is this account secured by a Ledger?" (Phase 3 task B3). */
+/**
+ * How the holder appears on Restaker's public HCS ledger: by account ID, or by a salted code (h:...).
+ * Owner decision 2026-12-06 (ADR-0014): the code stays an option, and the holder is told plainly before
+ * choosing it that it is not full anonymity.
+ */
+export const LedgerIdentitySchema = z.enum(["account", "code"]);
+export type LedgerIdentity = z.infer<typeof LedgerIdentitySchema>;
+
+/** Shown next to the choice, before the holder makes it. */
+export const LEDGER_CODE_DISCLOSURE =
+  "With a code, your account ID is replaced by a code on our public ledger. This is not full " +
+  "anonymity: the amounts, nodes and dates published with the code, and your own transactions on " +
+  "Hedera, which are public, can still link the code to your account.";
+
 export const LedgerSecuredSchema = z.enum(["yes", "no", "unsure"]);
 export type LedgerSecured = z.infer<typeof LedgerSecuredSchema>;
 
@@ -197,6 +211,11 @@ export const ConsentRecordSchema = z
     residence: countryCode,
     tier: ConsentTierSchema,
     ledgerSecured: LedgerSecuredSchema,
+    /**
+     * How the holder chose to appear on the public ledger, after seeing LEDGER_CODE_DISCLOSURE. Optional
+     * so records made before the choice existed keep their hash.
+     */
+    ledgerIdentity: LedgerIdentitySchema.optional(),
     /** When consent was given: UTC, millisecond precision, as Date.toISOString() writes it. */
     at: z.iso.datetime({ precision: 3 }),
   })
@@ -222,6 +241,7 @@ export interface ConsentInput {
   residence: string;
   tier: Tier;
   ledgerSecured: LedgerSecured;
+  ledgerIdentity?: LedgerIdentity;
   at: Date;
 }
 
@@ -235,6 +255,7 @@ export function createConsentRecord(input: ConsentInput): ConsentRecord {
     residence: input.residence,
     tier: input.tier,
     ledgerSecured: input.ledgerSecured,
+    ...(input.ledgerIdentity === undefined ? {} : { ledgerIdentity: input.ledgerIdentity }),
     at: input.at.toISOString(),
   });
 }
@@ -256,8 +277,13 @@ function canonicalJson(value: Json): string {
  * sorted, and there is no whitespace. Two records that mean the same thing serialise identically.
  */
 export function canonicalConsentJson(record: ConsentRecord): string {
-  const r = ConsentRecordSchema.parse(record);
-  return canonicalJson({ ...r, disclosures: [...r.disclosures].sort() });
+  const { ledgerIdentity, ...r } = ConsentRecordSchema.parse(record);
+  // An absent choice is left out entirely, so records made before it existed keep their hash.
+  return canonicalJson({
+    ...r,
+    disclosures: [...r.disclosures].sort(),
+    ...(ledgerIdentity === undefined ? {} : { ledgerIdentity }),
+  });
 }
 
 interface Digester {

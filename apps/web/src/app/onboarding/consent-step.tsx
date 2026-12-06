@@ -9,6 +9,8 @@ import {
   type DisclosureId,
   disclosuresFor,
   geoGate,
+  LEDGER_CODE_DISCLOSURE,
+  type LedgerIdentity,
   type LedgerSecured,
   TERMS_VERSION,
 } from "@restaker/core";
@@ -29,6 +31,10 @@ const LEDGER_CHOICES: { value: LedgerSecured; label: string }[] = [
 ];
 
 const LEDGER_TEXT: Record<LedgerSecured, string> = { yes: "Yes", no: "No", unsure: "Not sure" };
+const IDENTITY_TEXT: Record<LedgerIdentity, string> = {
+  account: "By account ID",
+  code: "By a code (not full anonymity)",
+};
 
 interface Props {
   accountId: string;
@@ -45,6 +51,7 @@ export function ConsentStep({ accountId, recorded, onRecorded }: Props) {
   const [acks, setAcks] = useState<ReadonlySet<DisclosureId>>(new Set());
   const [residence, setResidence] = useState("");
   const [ledger, setLedger] = useState<LedgerSecured | "">("");
+  const [identity, setIdentity] = useState<LedgerIdentity | "">("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,6 +61,7 @@ export function ConsentStep({ accountId, recorded, onRecorded }: Props) {
   if (acks.size < FREE_DISCLOSURES.length) missing.push("tick every disclosure");
   if (!residence) missing.push("choose your country of residence");
   if (!ledger) missing.push("answer the Ledger question");
+  if (!identity) missing.push("choose how you appear on the public ledger");
   const blocked = freeGate && !freeGate.allowed ? freeGate.message : null;
 
   function toggle(id: DisclosureId, on: boolean) {
@@ -64,7 +72,7 @@ export function ConsentStep({ accountId, recorded, onRecorded }: Props) {
   }
 
   async function record() {
-    if (!ledger || missing.length > 0 || blocked) return;
+    if (!ledger || !identity || missing.length > 0 || blocked) return;
     setError(null);
     setBusy(true);
     try {
@@ -74,6 +82,7 @@ export function ConsentStep({ accountId, recorded, onRecorded }: Props) {
         residence,
         tier: "free",
         ledgerSecured: ledger,
+        ledgerIdentity: identity,
         at: new Date(),
       });
       onRecorded({ record: r, canonical: canonicalConsentJson(r), sha256: await consentHash(r) });
@@ -102,6 +111,8 @@ export function ConsentStep({ accountId, recorded, onRecorded }: Props) {
           <dd>{countries.find((c) => c.code === r.residence)?.name ?? r.residence}</dd>
           <dt>Secured by a Ledger</dt>
           <dd>{LEDGER_TEXT[r.ledgerSecured]}</dd>
+          <dt>On the public ledger</dt>
+          <dd>{r.ledgerIdentity ? IDENTITY_TEXT[r.ledgerIdentity] : "Not chosen"}</dd>
           <dt>Time (UTC)</dt>
           <dd>{r.at}</dd>
           <dt>SHA-256</dt>
@@ -186,6 +197,27 @@ export function ConsentStep({ accountId, recorded, onRecorded }: Props) {
           A Ledger device signs only some transaction types. If the account is Ledger-secured, the next step
           shows how to change node in your wallet&apos;s own staking screen.
         </p>
+      </fieldset>
+
+      <fieldset>
+        <legend>How should this account appear on our public ledger?</legend>
+        <p className="small" id="ledger-code-disclosure">
+          Every recommendation and fee is published on a public Hedera ledger so anyone can check them.{" "}
+          {LEDGER_CODE_DISCLOSURE}
+        </p>
+        {(["account", "code"] as const).map((v) => (
+          <label key={v} style={{ display: "block" }}>
+            <input
+              type="radio"
+              name="ledger-identity"
+              value={v}
+              checked={identity === v}
+              onChange={() => setIdentity(v)}
+              aria-describedby="ledger-code-disclosure"
+            />{" "}
+            {IDENTITY_TEXT[v]}
+          </label>
+        ))}
       </fieldset>
 
       <div className="result">
