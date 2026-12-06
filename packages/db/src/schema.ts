@@ -214,7 +214,13 @@ export const proposals = pgTable(
     state: proposalState("state").notNull().default("open"),
     expiresAt: ts("expires_at").notNull(),
   },
-  (t) => [uniqueIndex("proposals_pd_account_uq").on(t.pd, t.accountId)],
+  (t) => [
+    uniqueIndex("proposals_pd_account_uq").on(t.pd, t.accountId),
+    // Never more than one open proposal per client, whatever the period.
+    uniqueIndex("proposals_one_open_per_account_uq")
+      .on(t.accountId)
+      .where(sql`${t.state} = 'open'`),
+  ],
 );
 
 export const executions = pgTable("executions", {
@@ -335,6 +341,24 @@ export const ledgerOutbox = pgTable("ledger_outbox", {
   runningHash: text("running_hash"),
   submittedTx: text("submitted_tx"),
 });
+
+// ── Operator console ───────────────────────────────────────────────────────
+
+/**
+ * Global kill switches (Phase 2 task J): one row per switch. No row means enabled. Every change also
+ * writes an audit_log row (controls.ts setControl).
+ */
+export const operatorControls = pgTable(
+  "operator_controls",
+  {
+    key: text("key").primaryKey(),
+    enabled: boolean("enabled").notNull(),
+    reason: text("reason").notNull(),
+    changedAt: ts("changed_at").notNull(),
+    changedBy: text("changed_by").notNull(),
+  },
+  (t) => [check("operator_controls_key", sql`${t.key} IN ('proposals', 'fee_pulls')`)],
+);
 
 /** Append-only: packages/db/sql/grants.sql revokes UPDATE, DELETE and TRUNCATE from the app role. */
 export const auditLog = pgTable("audit_log", {
