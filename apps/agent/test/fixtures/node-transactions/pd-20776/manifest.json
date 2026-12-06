@@ -1,0 +1,18 @@
+{
+  "recordedAt": "2026-12-06T07:04:47.000Z",
+  "note": "Mainnet node transactions in periods 20775-20776 (the window the node-events job reads for period 20776). Mainnet has no NODEDELETE.",
+  "files": [
+    {
+      "file": "nodecreate.json",
+      "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/transactions?transactiontype=NODECREATE&result=success&order=asc&limit=100&timestamp=gte:1794960000.000000000&timestamp=lt:1795132800.000000000"
+    },
+    {
+      "file": "nodeupdate.json",
+      "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/transactions?transactiontype=NODEUPDATE&result=success&order=asc&limit=100&timestamp=gte:1794960000.000000000&timestamp=lt:1795132800.000000000"
+    },
+    {
+      "file": "nodedelete.json",
+      "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/transactions?transactiontype=NODEDELETE&result=success&order=asc&limit=100&timestamp=gte:1794960000.000000000&timestamp=lt:1795132800.000000000"
+    }
+  ]
+}
