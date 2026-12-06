@@ -19,7 +19,7 @@ result, transaction IDs and a chosen design (the pass design or its fallback).
 | [V12](V12.md) | SDK version conflicts                         | PARTIAL (builds pass; wallet run waits for Reown project ID) |
 | [V13](V13.md) | Data provider capabilities and limits         | PARTIAL ((b) no 429 up to 49 RPS; (a) needs Hgraph key)      |
 | [V14](V14.md) | Local network with fast staking periods       | NOT RUN                                                      |
-| [M1](M1.md)   | 0.0.800 reserve drain and inflow (7 days)     | 1 of 7 (2026-12-06 missed: Mac asleep)                       |
+| [M1](M1.md)   | 0.0.800 reserve drain and inflow (7 days)     | 2 of 7 (recovered from mirror balance snapshots)             |
 
 `oracles/` holds independent re-implementations used to cross-check `packages/core` (for example
 `hip782_rate.py`, Python `decimal` with the network's rounding).
