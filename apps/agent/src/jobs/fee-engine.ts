@@ -362,6 +362,8 @@ export async function basisRoot(digests: readonly string[]): Promise<string> {
 interface Computed {
   assessment: FeeAssessment;
   basisHashes: string[];
+  /** Snapshot periods the basis covers, contiguous and inclusive (published as basisFrom/basisTo). */
+  basisRange: { from: Period; to: Period };
 }
 
 type Outcome<T> = { ok: true; value: T } | { ok: false; reason: FeeSkipReason; detail?: string };
@@ -433,10 +435,13 @@ async function computeAssessment(
       ).forfeit
     : 0n;
   const assessment = assessFee(periods, { ...terms, firstPeriod: first }, forfeit);
-  const basisHashes = [...snaps.keys()]
-    .sort((a, b) => a - b)
-    .map((p) => (snaps.get(p) as BasisSnapshot).digest);
-  return { ok: true, value: { assessment, basisHashes } };
+  const basisPeriods = [...snaps.keys()].sort((a, b) => a - b);
+  const basisRange = { from: basisPeriods[0] as Period, to: basisPeriods.at(-1) as Period };
+  if (basisRange.to - basisRange.from + 1 !== basisPeriods.length) {
+    throw new Error(`basis periods are not contiguous: ${basisPeriods.join(",")}`);
+  }
+  const basisHashes = basisPeriods.map((p) => (snaps.get(p) as BasisSnapshot).digest);
+  return { ok: true, value: { assessment, basisHashes, basisRange } };
 }
 
 function range(from: number, to: number): number[] {
@@ -759,7 +764,7 @@ export async function runFeeEngine(deps: FeeEngineDeps, opts: FeeEngineOptions):
         });
       continue;
     }
-    const { assessment, basisHashes } = computed.value;
+    const { assessment, basisHashes, basisRange } = computed.value;
 
     let holder: string;
     try {
@@ -770,7 +775,7 @@ export async function runFeeEngine(deps: FeeEngineDeps, opts: FeeEngineOptions):
       continue;
     }
     const root = await basisRoot(basisHashes);
-    const msg = feeAssessedLedgerMessage(holder, assessment, [root], month.to, now, terms.feeBps);
+    const msg = feeAssessedLedgerMessage(holder, assessment, [root], month.to, now, terms.feeBps, basisRange);
     const row: FeeAssessmentRow = {
       id: msg.id,
       accountId: c.accountId,

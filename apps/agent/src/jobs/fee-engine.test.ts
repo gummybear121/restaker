@@ -397,6 +397,8 @@ describe("runFeeEngine on testnet (real archived rates, real balance history)", 
       rate: "0.15",
       fee: FEE_A.toString(),
       basis: [await basisRoot(basisHashes)],
+      basisFrom: 20_786,
+      basisTo: 20_788,
     });
 
     // The pull: the full fee, approved debit from the holder, signed by the agent only, recorded first.
