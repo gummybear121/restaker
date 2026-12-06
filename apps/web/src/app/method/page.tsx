@@ -34,7 +34,7 @@ const ONE_MILLION_HBAR = 1_000_000n * 100_000_000n;
 
 export default function Method() {
   return (
-    <main>
+    <main className="read">
       <h1>Method</h1>
       <p className="lede">
         How Restaker decides which node a stake should move to, and what the paid tier would charge. The rule

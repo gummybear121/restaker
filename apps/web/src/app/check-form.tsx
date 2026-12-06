@@ -1,6 +1,6 @@
 export function CheckForm({ value = "" }: { value?: string }) {
   return (
-    <form action="/check" method="get" className="row">
+    <form action="/check" method="get" className="inline-form">
       <label>
         Hedera account ID
         <input

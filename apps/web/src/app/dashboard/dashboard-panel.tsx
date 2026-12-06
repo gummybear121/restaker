@@ -114,7 +114,7 @@ export function DashboardPanel({ signMessage }: Props) {
               Signed in as <strong>{session.accountId}</strong>
               <span className="muted small"> until {session.expiresAt}</span>
             </span>
-            <span className="row">
+            <span className="row actions">
               <button type="button" className="secondary" onClick={() => void load(session)} disabled={busy}>
                 {busy ? "Loading…" : "Refresh"}
               </button>
@@ -144,7 +144,7 @@ export function DashboardPanel({ signMessage }: Props) {
   return (
     <section className="panel">
       <form
-        className="row"
+        className="inline-form"
         onSubmit={(e) => {
           e.preventDefault();
           void getChallenge();
@@ -256,9 +256,8 @@ function DashboardView({ d, acking, busy, onAcknowledge }: ViewProps) {
                   <tr key={id} className={isUrgent(alert.severity) ? "warn" : undefined}>
                     <td className="nowrap">{periodDate(alert.period)}</td>
                     <td>
-                      <span className="tag">{alert.severity}</span>
-                      <br />
-                      {alert.title}
+                      <span className="tag">{alert.severity}</span>{" "}
+                      <span className="alert-title">{alert.title}</span>
                     </td>
                     <td>
                       <dl>

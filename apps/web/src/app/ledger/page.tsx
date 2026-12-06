@@ -46,7 +46,7 @@ export default function LedgerPage({ searchParams }: Props) {
       {choice.kind === "topic" && <Replay key={choice.topicId} topicId={choice.topicId} />}
 
       <section className="panel">
-        <form action="/ledger" method="get" className="row">
+        <form action="/ledger" method="get" className="inline-form">
           <label>
             Ledger topic ID
             <input

@@ -104,5 +104,5 @@ function block(b: Block, k: number): ReactNode {
 }
 
 export default function Faq() {
-  return <main>{parseFaq(readFaq()).map(block)}</main>;
+  return <main className="read">{parseFaq(readFaq()).map(block)}</main>;
 }

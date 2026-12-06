@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-06T12:20:00Z",
+  "title": "Design System: Restaker",
+  "extensions": {
+    "colorMeta": {
+      "cap-signal": {
+        "role": "primary",
+        "displayName": "Cap Signal",
+        "tonalRamp": ["#f8e3d8", "#c2410c", "#a3350b"]
+      },
+      "housing": { "role": "neutral", "displayName": "Housing (light ground)" },
+      "graphite-body": { "role": "neutral", "displayName": "Graphite body (dark ground)" },
+      "ink": { "role": "neutral", "displayName": "Ink" }
+    },
+    "shadows": [
+      {
+        "name": "panel",
+        "value": "0 1px 1px rgb(23 24 26 / 0.04), 0 10px 30px -14px rgb(23 24 26 / 0.18)",
+        "purpose": "Panels and the Why-this-node plate."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "All state transitions and the fill-strip rise."
+      },
+      {
+        "name": "strip-rise",
+        "value": "900ms, 18ms stagger per node",
+        "purpose": "The one authored motion moment, on the home fill strip."
+      }
+    ],
+    "breakpoints": [
+      { "name": "narrow", "value": "36rem" },
+      { "name": "stack-head", "value": "48rem" },
+      { "name": "sticky-table", "value": "70rem" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Fill meter",
+      "kind": "custom",
+      "description": "0-200% scale with the cap tick at the centre; bar turns signal over the cap.",
+      "html": "<span class=\"fill\"><span class=\"meter over\"><span style=\"--fill:56.28%\"></span></span><span>112.56%</span></span>",
+      "css": ".fill{display:inline-flex;align-items:center;gap:.75rem}.meter{position:relative;width:5.5rem;height:.375rem;border-radius:999px;background:#e2e0da}.meter::after{content:'';position:absolute;left:calc(50% - 1px);top:-.25rem;bottom:-.25rem;width:2px;background:#c2410c}.meter>span{position:absolute;inset:0 auto 0 0;width:var(--fill);border-radius:inherit;background:#6e7177}.meter.over>span{background:#c2410c}"
+    },
+    {
+      "name": "Key",
+      "kind": "button",
+      "refersTo": "button-key",
+      "description": "Primary action.",
+      "html": "<button class=\"ds-key\">Check</button>",
+      "css": ".ds-key{font:500 .9375rem Geist,system-ui,sans-serif;min-height:2.75rem;padding:.5rem 1.25rem;border-radius:10px;border:1px solid #17181a;background:#17181a;color:#fbfaf7;box-shadow:inset 0 1px 0 rgb(255 255 255/.12),0 1px 2px rgb(0 0 0/.12)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Calibrated Instrument",
+    "keyCharacteristics": [
+      "Warm housing grey or graphite body",
+      "One signal orange meaning the cap",
+      "Tabular numerals everywhere",
+      "Hairline spec-sheet rows"
+    ],
+    "rules": [
+      { "name": "The One Signal Rule", "body": "Orange is the cap and nothing else.", "section": "colors" },
+      {
+        "name": "The Text-Carries-State Rule",
+        "body": "State is written; colour repeats it.",
+        "section": "colors"
+      }
+    ],
+    "dos": ["Show every number exactly as the engine produced it."],
+    "donts": ["Don't use orange as a generic accent."]
+  }
+}

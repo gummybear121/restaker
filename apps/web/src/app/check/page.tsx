@@ -1,8 +1,9 @@
 import type { CheckResponse } from "../../lib/api.ts";
 import { apiGet } from "../../lib/api.ts";
 import { explainPick } from "../../lib/explain.ts";
-import { ACCOUNT_ID, apr, hbar, percentBps, SEGMENT_TEXT } from "../../lib/format.ts";
+import { ACCOUNT_ID, apr, hbar, SEGMENT_TEXT } from "../../lib/format.ts";
 import { CheckForm } from "../check-form.tsx";
+import { Fill } from "../fill-meter.tsx";
 import { SnapshotNote } from "../snapshot-note.tsx";
 import { WhyThisNode } from "../why-this-node.tsx";
 
@@ -24,7 +25,7 @@ export default async function Check({ searchParams }: Props) {
             Use the 0.0.x form, for example 0.0.1234.
           </p>
         )}
-        <section className="panel">
+        <section className="panel check-panel" aria-label="Check an account">
           <CheckForm value={id} />
         </section>
       </main>
@@ -35,11 +36,13 @@ export default async function Check({ searchParams }: Props) {
   if (!res.ok) {
     return (
       <main>
-        <h1>Account {id}</h1>
+        <h1>
+          Account <span className="id">{id}</span>
+        </h1>
         <p className="error" role="alert">
           {res.message}
         </p>
-        <section className="panel">
+        <section className="panel check-panel" aria-label="Check an account">
           <CheckForm value={id} />
         </section>
       </main>
@@ -53,13 +56,17 @@ export default async function Check({ searchParams }: Props) {
   const explained = explainPick(r, res.data.snapshot.sha256);
   return (
     <main>
-      <h1>Account {r.accountId}</h1>
-      <section className={`result ${seg.good ? "good" : "bad"}`}>
-        <strong>{seg.title}.</strong>
-        {r.pendingRewardPhantom && (
-          <p>The &quot;pending reward&quot; your wallet may show for this node will never be paid.</p>
-        )}
-      </section>
+      <div className="check-head">
+        <h1>
+          Account <span className="id">{r.accountId}</span>
+        </h1>
+        <section className={`result ${seg.good ? "good" : "bad"}`}>
+          <strong>{seg.title}.</strong>
+          {r.pendingRewardPhantom && (
+            <p>The &quot;pending reward&quot; your wallet may show for this node will never be paid.</p>
+          )}
+        </section>
+      </div>
 
       <dl>
         <dt>Staked to</dt>
@@ -86,8 +93,8 @@ export default async function Check({ searchParams }: Props) {
       </dl>
 
       {r.verdict === "move" && (
-        <>
-          <h2>Moving</h2>
+        <section className="moving" aria-labelledby="moving">
+          <h2 id="moving">Moving</h2>
           <dl>
             <dt>Switch-day cost</dt>
             <dd>
@@ -128,11 +135,13 @@ export default async function Check({ searchParams }: Props) {
                     {r.targets.slice(0, 10).map((t) => (
                       <tr key={t.nodeId}>
                         <td>
-                          {t.nodeId}
-                          {t.description ? <span className="muted small"> {t.description}</span> : null}
+                          <span className="node-id">{t.nodeId}</span>
+                          {t.description ? <span className="node-host"> {t.description}</span> : null}
                         </td>
-                        <td>{t.accountId}</td>
-                        <td className="num">{percentBps(t.fillBps)}</td>
+                        <td className="acct">{t.accountId}</td>
+                        <td className="num">
+                          <Fill bps={t.fillBps} />
+                        </td>
                         <td className="num">{hbar(t.room)}</td>
                       </tr>
                     ))}
@@ -146,7 +155,7 @@ export default async function Check({ searchParams }: Props) {
               {explained && <WhyThisNode explained={explained} />}
             </>
           )}
-        </>
+        </section>
       )}
       {r.verdict === "below-min-gain" || r.verdict === "below-hysteresis" ? (
         <p>
@@ -155,7 +164,7 @@ export default async function Check({ searchParams }: Props) {
         </p>
       ) : null}
 
-      <section className="panel">
+      <section className="panel check-panel again" aria-label="Check an account">
         <CheckForm value={id} />
       </section>
       <SnapshotNote snapshot={res.data.snapshot} />

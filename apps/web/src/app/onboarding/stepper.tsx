@@ -4,7 +4,7 @@ import { ONBOARDING_STEPS, type OnboardingStep } from "../../lib/onboarding.ts";
 export function Stepper({ current }: { current: OnboardingStep }) {
   return (
     <nav aria-label="Onboarding steps">
-      <ol className="row small" style={{ justifyContent: "flex-start", listStyle: "none", padding: 0 }}>
+      <ol className="stepper">
         {ONBOARDING_STEPS.map((label, i) => (
           <li
             key={label}

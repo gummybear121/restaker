@@ -9,8 +9,9 @@ import {
   type Wire,
 } from "@restaker/core";
 import { explainPick } from "../../lib/explain.ts";
-import { hbar, percentBps } from "../../lib/format.ts";
+import { hbar } from "../../lib/format.ts";
 import { MIRROR_ORIGIN, moveHref, moveRoute } from "../../lib/onboarding.ts";
+import { Fill } from "../fill-meter.tsx";
 import { WhyThisNode } from "../why-this-node.tsx";
 
 /** Same switch as the move page: it signs on testnet unless the build says mainnet. */
@@ -104,7 +105,7 @@ export function MoveStep({ accountId, check, snapshotHash, ledger, residence }: 
           </thead>
           <tbody>
             {rows.map((t, i) => (
-              <tr key={t.nodeId}>
+              <tr key={t.nodeId} className={t.nodeId === picked ? "picked" : undefined}>
                 <td>
                   <input
                     type="radio"
@@ -115,12 +116,14 @@ export function MoveStep({ accountId, check, snapshotHash, ledger, residence }: 
                   />
                 </td>
                 <td>
-                  {t.nodeId}
-                  {recommend && i === 0 ? <span className="muted small"> (the rule&apos;s pick)</span> : null}
-                  {t.description ? <span className="muted small"> {t.description}</span> : null}
+                  <span className="node-id">{t.nodeId}</span>
+                  {recommend && i === 0 ? <span className="pick"> (the rule&apos;s pick)</span> : null}
+                  {t.description ? <span className="node-host"> {t.description}</span> : null}
                 </td>
-                <td>{t.accountId}</td>
-                <td className="num">{percentBps(t.fillBps)}</td>
+                <td className="acct">{t.accountId}</td>
+                <td className="num">
+                  <Fill bps={t.fillBps} />
+                </td>
                 <td className="num">{hbar(t.room)}</td>
               </tr>
             ))}

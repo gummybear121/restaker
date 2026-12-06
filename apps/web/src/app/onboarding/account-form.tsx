@@ -1,7 +1,7 @@
 /** Step 1's input: the same account field as the checker, submitted to /onboarding. */
 export function AccountForm({ value = "" }: { value?: string }) {
   return (
-    <form action="/onboarding" method="get" className="row">
+    <form action="/onboarding" method="get" className="inline-form">
       <label>
         Hedera account ID (mainnet)
         <input

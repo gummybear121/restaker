@@ -133,6 +133,7 @@ export function MovePanel() {
       </div>
 
       <form
+        className="move-form"
         onSubmit={(e) => {
           e.preventDefault();
           void prepare();
@@ -144,6 +145,7 @@ export function MovePanel() {
             value={holder}
             onChange={(e) => setHolder(e.target.value)}
             placeholder="0.0.1234"
+            className="id"
             readOnly={account !== null}
             inputMode="decimal"
             autoComplete="off"

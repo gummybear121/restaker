@@ -39,7 +39,7 @@ export default async function Onboarding({ searchParams }: Props) {
             Use the 0.0.x form, for example 0.0.1234.
           </p>
         )}
-        <section className="panel">
+        <section className="panel check-panel" aria-label="Check an account">
           <AccountForm value={id} />
         </section>
       </main>
@@ -55,7 +55,7 @@ export default async function Onboarding({ searchParams }: Props) {
         <p className="error" role="alert">
           {res.message}
         </p>
-        <section className="panel">
+        <section className="panel check-panel" aria-label="Check an account">
           <AccountForm value={id} />
         </section>
       </main>
@@ -121,7 +121,7 @@ export default async function Onboarding({ searchParams }: Props) {
         <Stepper current={0} />
         {summary}
         <p>{why}</p>
-        <section className="panel">
+        <section className="panel check-panel" aria-label="Check an account">
           <AccountForm value={id} />
         </section>
       </main>

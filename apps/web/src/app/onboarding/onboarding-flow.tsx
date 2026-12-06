@@ -21,10 +21,10 @@ export function OnboardingFlow({ accountId, check, snapshotHash, children }: Pro
   const [consent, setConsent] = useState<RecordedConsent | null>(null);
 
   return (
-    <>
+    <div className="flow">
       <Stepper current={consent ? 2 : 1} />
 
-      <section>
+      <section className="flow-check">
         <h2>1. Check</h2>
         {children}
       </section>
@@ -46,6 +46,6 @@ export function OnboardingFlow({ accountId, check, snapshotHash, children }: Pro
           />
         </section>
       )}
-    </>
+    </div>
   );
 }

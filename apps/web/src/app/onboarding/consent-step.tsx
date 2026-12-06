@@ -144,7 +144,7 @@ export function ConsentStep({ accountId, recorded, onRecorded }: Props) {
     >
       <p>Read each point and tick it. They apply to the free service, which is all Restaker offers today.</p>
       {FREE_DISCLOSURES.map((d) => (
-        <label key={d.id}>
+        <label key={d.id} className="disclosure">
           <span>
             <input
               type="checkbox"
@@ -159,12 +159,7 @@ export function ConsentStep({ accountId, recorded, onRecorded }: Props) {
 
       <label>
         Country where you live
-        <select
-          value={residence}
-          onChange={(e) => setResidence(e.target.value)}
-          required
-          style={{ font: "inherit", padding: "0.5rem" }}
-        >
+        <select value={residence} onChange={(e) => setResidence(e.target.value)} required>
           <option value="">Choose…</option>
           {countries.map((c) => (
             <option key={c.code} value={c.code}>
@@ -182,7 +177,7 @@ export function ConsentStep({ accountId, recorded, onRecorded }: Props) {
       <fieldset>
         <legend>Is this account secured by a Ledger?</legend>
         {LEDGER_CHOICES.map((c) => (
-          <label key={c.value} style={{ display: "block" }}>
+          <label key={c.value} className="choice">
             <input
               type="radio"
               name="ledger"
@@ -206,7 +201,7 @@ export function ConsentStep({ accountId, recorded, onRecorded }: Props) {
           {LEDGER_CODE_DISCLOSURE}
         </p>
         {(["account", "code"] as const).map((v) => (
-          <label key={v} style={{ display: "block" }}>
+          <label key={v} className="choice">
             <input
               type="radio"
               name="ledger-identity"
