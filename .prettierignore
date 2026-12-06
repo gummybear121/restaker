@@ -1,3 +1,5 @@
+# Raw mirror responses kept as evidence: byte-exact, their sha256 is recorded in the docs.
+docs/verification/evidence/**/*.json
 pnpm-lock.yaml
 buildplan.md
 data/
