@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { checkAccount, nodeHealth, periodDate, periodOf, toWire } from "@restaker/core";
 import type { Mirror, RawSnapshot } from "@restaker/hedera";
 import { AllSourcesFailedError, fetchAccount, fetchSnapshot, MirrorHttpError } from "@restaker/hedera";
+import { cachedAccountFetch } from "./hardening/cache.ts";
 
 /**
  * The free, read-only mainnet checker and node-health data (build plan Phase 1 task E6, Phase 3 tasks
@@ -13,6 +14,8 @@ export interface CheckerOptions {
   now: () => Date;
   /** How long a fetched snapshot is reused. The snapshot changes once a day; default 5 minutes. */
   snapshotTtlMs?: number;
+  /** How long a checked account's mirror record is reused; default 30 s (hardening/cache.ts). */
+  accountTtlMs?: number;
 }
 
 interface Cached {
@@ -74,6 +77,12 @@ function everySourceSaid404(err: unknown): boolean {
 
 export function registerCheckerRoutes(app: FastifyInstance, opts: CheckerOptions): void {
   const cache = new SnapshotCache(opts.mirror, opts.now, opts.snapshotTtlMs ?? 5 * 60_000);
+  // Repeat checks of one account within the TTL share one mirror call; a 404 is remembered briefly too.
+  const accounts = cachedAccountFetch(async (id: string) => (await fetchAccount(opts.mirror, id)).account, {
+    now: opts.now,
+    ...(opts.accountTtlMs === undefined ? {} : { ttlMs: opts.accountTtlMs }),
+    cacheError: everySourceSaid404,
+  });
 
   app.get("/v1/mainnet/nodes", async (req, reply) => {
     let c: Cached;
@@ -97,7 +106,7 @@ export function registerCheckerRoutes(app: FastifyInstance, opts: CheckerOptions
     let c: Cached;
     let account;
     try {
-      [c, { account }] = await Promise.all([cache.get(), fetchAccount(opts.mirror, id)]);
+      [c, account] = await Promise.all([cache.get(), accounts(id)]);
     } catch (err) {
       if (everySourceSaid404(err)) {
         return reply

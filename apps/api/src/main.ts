@@ -18,6 +18,17 @@ const app = buildServer({
         },
       }
     : {}),
+  hardening: { rateLimit: { limits: config.hardening.rateLimits, mirror: config.hardening.mirror } },
+  limits: {
+    trustProxy: config.hardening.trustProxy,
+    ...(config.hardening.requestTimeoutMs === undefined
+      ? {}
+      : { requestTimeoutMs: config.hardening.requestTimeoutMs }),
+    ...(config.hardening.handlerTimeoutMs === undefined
+      ? {}
+      : { handlerTimeoutMs: config.hardening.handlerTimeoutMs }),
+  },
+  checkCacheTtlMs: config.hardening.checkCacheTtlMs,
   logger: { level: config.logLevel },
 });
 await app.listen({ host: config.host, port: config.port });

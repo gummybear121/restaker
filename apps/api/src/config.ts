@@ -4,6 +4,8 @@ import { StakeNetworkSchema } from "@restaker/core";
 import type { MirrorSource } from "@restaker/hedera";
 import { publicMirror } from "@restaker/hedera";
 import { sessionSecretFromEnv } from "./auth/session.ts";
+import type { HardeningEnv } from "./hardening/env.ts";
+import { hardeningEnv } from "./hardening/env.ts";
 
 const SourceSchema = z.object({
   name: z.string().min(1),
@@ -37,6 +39,8 @@ export interface ApiConfig {
   checkMirrorSources: MirrorSource[];
   /** Present only when API_SESSION_SECRET is set. */
   auth: { domain: string; sessionSecret: Uint8Array } | undefined;
+  /** Rate limits, mirror budget, cache TTL, proxy trust and timeouts (API_RATE_LIMITS etc.). */
+  hardening: HardeningEnv;
   host: string;
   port: number;
   logLevel: string;
@@ -64,6 +68,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     auth: e.API_SESSION_SECRET
       ? { domain: e.API_AUTH_DOMAIN, sessionSecret: sessionSecretFromEnv(env) }
       : undefined,
+    hardening: hardeningEnv(env),
     host: e.API_HOST,
     port: e.API_PORT,
     logLevel: e.LOG_LEVEL,

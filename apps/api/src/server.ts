@@ -7,6 +7,8 @@ import { fetchNetworkNodes, prepareStakeMove } from "@restaker/hedera";
 import type { AuthRouteOptions } from "./auth/routes.ts";
 import { registerAuthRoutes } from "./auth/routes.ts";
 import { registerCheckerRoutes } from "./checker.ts";
+import type { HardeningOptions, ServerLimits } from "./hardening/index.ts";
+import { registerHardening, serverLimits } from "./hardening/index.ts";
 
 export interface ApiOptions {
   network: StakeNetwork;
@@ -15,16 +17,29 @@ export interface ApiOptions {
   checkMirror?: Mirror;
   /** Wallet sign-in (Phase 3 B2); omitted means no /v1/auth routes. */
   auth?: Pick<AuthRouteOptions, "domain" | "sessionSecret" | "loadAccount" | "store">;
+  /** Rate limits and security headers; on by default, `false` turns both off (tests only). */
+  hardening?: HardeningOptions | false;
+  /** Body size, timeouts and trustProxy for the Fastify server. */
+  limits?: ServerLimits;
+  /** How long the checker reuses an account's mirror record (default 30 s). */
+  checkCacheTtlMs?: number;
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
 
 export function buildServer(opts: ApiOptions): FastifyInstance {
   const now = opts.now ?? (() => new Date());
-  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 4_096 });
+  const app = Fastify({ logger: opts.logger ?? false, ...serverLimits(opts.limits) });
+  if (opts.hardening !== false) registerHardening(app, { now, ...opts.hardening });
 
   app.get("/v1/health", async () => ({ ok: true, network: opts.network }));
-  if (opts.checkMirror) registerCheckerRoutes(app, { mirror: opts.checkMirror, now });
+  if (opts.checkMirror) {
+    registerCheckerRoutes(app, {
+      mirror: opts.checkMirror,
+      now,
+      ...(opts.checkCacheTtlMs === undefined ? {} : { accountTtlMs: opts.checkCacheTtlMs }),
+    });
+  }
   if (opts.auth) registerAuthRoutes(app, { ...opts.auth, network: opts.network, now });
 
   /**
