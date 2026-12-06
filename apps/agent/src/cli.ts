@@ -84,7 +84,8 @@ import { StaleSnapshotError } from "./jobs/crawl-accounts.ts";
 import { loadArchivedSnapshot } from "./jobs/report.ts";
 import { importArchive } from "./jobs/db-import.ts";
 import { runHealth } from "./jobs/health.ts";
-import { queueHcsCost } from "./jobs/ledger-costs.ts";
+import { PeriodNotFinishedError, queueHcsCost } from "./jobs/ledger-costs.ts";
+import { dbPnlDailyDeps, runPnlDaily } from "./jobs/pnl-daily.ts";
 import { dbOutbox, runLedgerWriter, type LedgerWriterReport } from "./jobs/ledger-writer.ts";
 import { buildReport, formatReport } from "./jobs/report.ts";
 import { runSnapshotJob } from "./jobs/snapshot.ts";
@@ -144,6 +145,7 @@ const USAGE = `restaker-agent <command>
   ledger-write                               one HCS ledger outbox pass: confirm submitted, then sign (KMS) and send pending.
                                              Needs DATABASE_URL, AGENT_ACCOUNT_ID, LEDGER_TOPIC_ID, KMS_LEDGER_KEY_ID
   ledger-costs [--period N]                  queue the cost:hcs message for a finished period (default: yesterday)
+  pnl-daily [--period N]                     queue cost:hcs then pnl_daily for a finished period (default: yesterday)
   ledger-capital <tinybar> <from 0.0.x> <tx id> [note]
                                              queue a capital ledger message for builder funding (kept out of revenue)
   bootstrap topic|keylist|check-topic [--recovery-key DER] [--execute]
@@ -339,6 +341,11 @@ function daemonJobs(
       if (e instanceof ShadowCheckError) return { skipped: e.message };
       throw e;
     }
+  };
+  jobs.pnlDaily = async () => {
+    const r = await runPnlDaily(dbPnlDailyDeps(db));
+    if (r.result === "conflict") log.error(r, "pnl_daily conflict: a fee or cost arrived after publication");
+    return r;
   };
   if (keeper) {
     jobs.payoutKeeper = () => keeper.run();
@@ -870,6 +877,30 @@ export async function main(argv: string[]): Promise<number> {
       } catch (e) {
         if (e instanceof WeeklyMetricsError) {
           process.stderr.write(`weekly-metrics: ${e.message}\n`);
+          return 75;
+        }
+        throw e;
+      } finally {
+        await conn.close();
+      }
+    }
+    case "pnl-daily": {
+      if (!config.databaseUrl) {
+        process.stderr.write("pnl-daily needs DATABASE_URL\n");
+        return 64;
+      }
+      const { values } = parseArgs({ args: rest, options: { period: { type: "string" } } });
+      const conn = createDb(config.databaseUrl);
+      try {
+        const r = await runPnlDaily(
+          dbPnlDailyDeps(conn.db),
+          values.period ? { period: Number(values.period) } : {},
+        );
+        log[r.result === "conflict" ? "error" : "info"](r, "pnl-daily");
+        return r.result === "conflict" ? 1 : 0;
+      } catch (e) {
+        if (e instanceof PeriodNotFinishedError) {
+          process.stderr.write(`pnl-daily: ${e.message}\n`);
           return 75;
         }
         throw e;

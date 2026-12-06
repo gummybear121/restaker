@@ -147,6 +147,7 @@ export type JobName =
   | "proposals"
   | "m1Reserve"
   | "reserveMonitor"
+  | "pnlDaily"
   | "preAssessment"
   | "assessFees"
   | "collectFees"
@@ -246,6 +247,13 @@ export const SCHEDULE: readonly ScheduledJob[] = [
     afterSnapshot: true,
     idempotent: "read-only over the archive",
     plan: "468 (00:30 reserve-monitor)",
+  },
+  {
+    job: "pnlDaily",
+    at: [{ kind: "daily", atS: 45 * 60 }],
+    afterSnapshot: true,
+    idempotent: "outbox id pnl_daily:<pd>; a re-run is a duplicate",
+    plan: "469 (00:45 pnl-daily, for the day that just ended)",
   },
   {
     job: "preAssessment",

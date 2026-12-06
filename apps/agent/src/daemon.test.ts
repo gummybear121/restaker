@@ -262,6 +262,7 @@ describe("runDaemon schedule (simulated clock, fake jobs)", () => {
       "proposals",
       "m1Reserve",
       "reserveMonitor",
+      "pnlDaily",
       "payoutKeeper",
       "health",
     ]);
@@ -285,6 +286,7 @@ describe("runDaemon schedule (simulated clock, fake jobs)", () => {
 
     expect(times("m1Reserve")).toEqual(["2026-11-30T23:58:00", "2026-12-01T00:30:00"]);
     expect(times("reserveMonitor")).toEqual(["2026-11-30T23:58:00", "2026-12-01T00:30:00"]);
+    expect(times("pnlDaily")).toEqual(["2026-11-30T23:58:00", "2026-12-01T00:45:00"]);
     expect(times("preAssessment")).toEqual(["2026-12-01T00:50:00"]);
     expect(times("assessFees")).toEqual(["2026-12-01T02:00:00"]);
     expect(times("collectFees")).toEqual(["2026-12-01T03:00:00"]);
