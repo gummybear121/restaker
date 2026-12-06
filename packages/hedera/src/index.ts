@@ -16,3 +16,4 @@ export * from "./tx/send.ts";
 export * from "./ledger-topic.ts";
 export * from "./kms/bootstrap.ts";
 export * from "./network-config.ts";
+export * from "./message-signature.ts";
