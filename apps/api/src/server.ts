@@ -11,6 +11,8 @@ import type { ProposalRouteOptions } from "./proposals/routes.ts";
 import { registerProposalRoutes } from "./proposals/routes.ts";
 import type { DashboardRouteOptions } from "./dashboard/routes.ts";
 import { registerDashboardRoutes, sessionVerifier } from "./dashboard/routes.ts";
+import type { SegmentStore } from "./segments/routes.ts";
+import { registerSegmentRoutes } from "./segments/routes.ts";
 import type { HardeningOptions, ServerLimits } from "./hardening/index.ts";
 import { registerHardening, serverLimits } from "./hardening/index.ts";
 
@@ -23,6 +25,8 @@ export interface ApiOptions {
   auth?: Pick<AuthRouteOptions, "domain" | "sessionSecret" | "loadAccount" | "store">;
   /** Holder dashboard (Phase 3 D); needs `auth` for the session secret. Omitted: no /v1/me routes. */
   dashboard?: Pick<DashboardRouteOptions, "store">;
+  /** Mainnet account segments from the latest crawl; omitted: no /v1/mainnet/segments route. */
+  segments?: { store: SegmentStore };
   /** Move preparation for stored proposals (Phase 2 C1); omitted means no /v1/proposals routes. */
   proposals?: Pick<ProposalRouteOptions, "proposals" | "committedMoves" | "latestSnapshot">;
   /** Rate limits and security headers; on by default, `false` turns both off (tests only). */
@@ -69,6 +73,7 @@ export function buildServer(opts: ApiOptions): FastifyInstance {
       now,
     });
   }
+  if (opts.segments) registerSegmentRoutes(app, { store: opts.segments.store });
   if (opts.proposals) {
     registerProposalRoutes(app, { ...opts.proposals, network: opts.network, mirror: opts.mirror, now });
   }

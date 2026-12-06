@@ -3,6 +3,7 @@ import { createDb, dbProposalSource } from "@restaker/db";
 import { fetchAccount, Mirror } from "@restaker/hedera";
 import { SnapshotCache } from "./checker.ts";
 import { createDbDashboardStore } from "./dashboard/db-store.ts";
+import { createDbSegmentStore } from "./segments/db-store.ts";
 import { loadApiConfig } from "./config.ts";
 import { buildServer } from "./server.ts";
 
@@ -37,6 +38,7 @@ const app = buildServer({
   },
   checkCacheTtlMs: config.hardening.checkCacheTtlMs,
   ...(conn ? { dashboard: { store: createDbDashboardStore(conn.db) } } : {}),
+  ...(conn ? { segments: { store: createDbSegmentStore(conn.db) } } : {}),
   ...(conn
     ? {
         proposals: {
