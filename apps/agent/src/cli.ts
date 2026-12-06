@@ -217,6 +217,8 @@ function payoutKeeperFor(
   if (!agentAccountId || !keyId) return undefined;
   const mirror = mirrorForNetwork(log, config, ledger.network);
   const sender = sdkSender(ledger.network);
+  const salt = process.env["LEDGER_HOLDER_SALT"];
+  const holderRef = salt ? saltedHolderRef(salt) : accountIdHolderRef;
   return {
     run: async (preAssessment) => {
       const latest = archive.periods().at(-1);
@@ -233,6 +235,7 @@ function payoutKeeperFor(
           signer: await kmsSigner(awsKms(ledger.awsRegion), keyId),
           send: (bytes) => sender.send(bytes),
           confirm: (tx, account) => confirmPayoutTrigger(mirror, tx, account),
+          holderRef,
         },
         {
           now: new Date(),
@@ -639,6 +642,9 @@ export async function main(argv: string[]): Promise<number> {
             ...(method ? { method: method as PayoutTriggerMethod } : {}),
             send: (bytes) => sender.send(bytes),
             confirm: (tx, account) => confirmPayoutTrigger(mirror, tx, account),
+            holderRef: process.env["LEDGER_HOLDER_SALT"]
+              ? saltedHolderRef(process.env["LEDGER_HOLDER_SALT"])
+              : accountIdHolderRef,
           },
           { now: new Date(), dryRun: !values.execute, confirmAfterMs: 15_000 },
         );
