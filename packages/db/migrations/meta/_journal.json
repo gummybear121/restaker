@@ -36,6 +36,13 @@
       "when": 1796548252769,
       "tag": "0004_holder_reads_alerts",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796560393079,
+      "tag": "0005_scan_segment_losses",
+      "breakpoints": true
     }
   ]
 }

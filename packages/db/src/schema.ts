@@ -218,6 +218,21 @@ export const accountScans = pgTable(
   (t) => [primaryKey({ columns: [t.scanId, t.accountId] }), index("account_scans_segment_idx").on(t.segment)],
 );
 
+/**
+ * Σ reward lost per year per segment of one stored crawl, tinybar, versus the network rate R of the
+ * scan's period (core checkAccount). Written once the whole crawl is stored, or recomputed by
+ * `scan-losses` from the stored rows and the archived snapshot.
+ */
+export const accountScanSegments = pgTable(
+  "account_scan_segments",
+  {
+    scanId: bigint("scan_id", { mode: "bigint" }).notNull(),
+    segment: segment("segment").notNull(),
+    lossPerYear: tinybar("loss_per_year").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.scanId, t.segment] })],
+);
+
 // ── Clients and consent ────────────────────────────────────────────────────
 
 export const clients = pgTable("clients", {

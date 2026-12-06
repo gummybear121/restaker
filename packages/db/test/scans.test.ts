@@ -5,11 +5,13 @@ import {
   latestScanId,
   oracleCandidates,
   removedNodeStake,
+  scanSegmentLosses,
   segmentTotals,
   storeAccountScan,
+  storeScanSegmentLosses,
   type AccountScanRow,
 } from "../src/scans.ts";
-import { accountScans } from "../src/schema.ts";
+import { accountScans, accountScanSegments } from "../src/schema.ts";
 import { createDb } from "../src/store.ts";
 
 const ownerUrl = process.env["TEST_MIGRATION_DATABASE_URL"];
@@ -38,7 +40,10 @@ const row = (
 describe.skipIf(!ownerUrl || !appUrl)("account scans (live database)", () => {
   let conn: ReturnType<typeof createDb>;
   const clean = async () => {
-    for (const id of [SCAN_A, SCAN_B]) await conn.db.delete(accountScans).where(eq(accountScans.scanId, id));
+    for (const id of [SCAN_A, SCAN_B]) {
+      await conn.db.delete(accountScans).where(eq(accountScans.scanId, id));
+      await conn.db.delete(accountScanSegments).where(eq(accountScanSegments.scanId, id));
+    }
   };
   beforeAll(async () => {
     await migrateDatabase(ownerUrl ?? "");
@@ -122,5 +127,35 @@ describe.skipIf(!ownerUrl || !appUrl)("account scans (live database)", () => {
     expect(await removedNodeStake(conn.db, SCAN_B)).toEqual([
       { nodeId: 13, accounts: 2_345, balance: 2_345_000_000_000_000n },
     ]);
+  });
+
+  it("stores each scan's loss per segment idempotently, exactly, and keeps scans apart", async () => {
+    expect(await scanSegmentLosses(conn.db, SCAN_A)).toBeUndefined();
+    const big = 993_344_861_880_375_000_000n; // past int8: NUMERIC(30,0) keeps every digit
+    await storeScanSegmentLosses(conn.db, SCAN_A, [
+      { segment: "removed", lossPerYear: 614_936_023_236_060n },
+      { segment: "over-cap", lossPerYear: big },
+      { segment: "fine", lossPerYear: 0n },
+    ]);
+    const expected = new Map([
+      ["removed", 614_936_023_236_060n],
+      ["over-cap", big],
+      ["fine", 0n],
+    ]);
+    expect(await scanSegmentLosses(conn.db, SCAN_A)).toEqual(expected);
+
+    // Storing again changes nothing; a recomputed value replaces the stored one
+    await storeScanSegmentLosses(conn.db, SCAN_A, [
+      { segment: "removed", lossPerYear: 614_936_023_236_060n },
+    ]);
+    expect(await scanSegmentLosses(conn.db, SCAN_A)).toEqual(expected);
+    await storeScanSegmentLosses(conn.db, SCAN_A, [{ segment: "fine", lossPerYear: 7n }]);
+    expect((await scanSegmentLosses(conn.db, SCAN_A))?.get("fine")).toBe(7n);
+
+    await storeScanSegmentLosses(conn.db, SCAN_B, []); // nothing to store: still nothing stored
+    expect(await scanSegmentLosses(conn.db, SCAN_B)).toBeUndefined();
+    await storeScanSegmentLosses(conn.db, SCAN_B, [{ segment: "stale", lossPerYear: 1n }]);
+    expect(await scanSegmentLosses(conn.db, SCAN_B)).toEqual(new Map([["stale", 1n]]));
+    expect((await scanSegmentLosses(conn.db, SCAN_A))?.size).toBe(3);
   });
 });

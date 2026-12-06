@@ -1,5 +1,5 @@
 import { and, count, desc, eq, sql, sum } from "drizzle-orm";
-import { accountScans } from "./schema.ts";
+import { accountScans, accountScanSegments } from "./schema.ts";
 import type { Db } from "./store.ts";
 
 export type AccountScanRow = typeof accountScans.$inferInsert;
@@ -108,4 +108,42 @@ export async function segmentTotals(db: Db, scanId: bigint): Promise<SegmentTota
     stake: BigInt(r.stake),
     maxBalance: BigInt(r.maxBalance),
   }));
+}
+
+export interface ScanSegmentLoss {
+  segment: AccountScanRow["segment"];
+  /** Σ reward lost per year in the segment, tinybar. */
+  lossPerYear: bigint;
+}
+
+/**
+ * Stores the reward lost per year per segment of one scan. Idempotent: storing a segment again
+ * replaces its loss (a recomputation from the same rows gives the same value).
+ */
+export async function storeScanSegmentLosses(
+  db: Db,
+  scanId: bigint,
+  rows: readonly ScanSegmentLoss[],
+): Promise<void> {
+  if (rows.length === 0) return;
+  await db
+    .insert(accountScanSegments)
+    .values(rows.map((r) => ({ scanId, segment: r.segment, lossPerYear: r.lossPerYear })))
+    .onConflictDoUpdate({
+      target: [accountScanSegments.scanId, accountScanSegments.segment],
+      set: { lossPerYear: sql`excluded.loss_per_year` },
+    });
+}
+
+/** The stored loss per year per segment of one scan, tinybar, or undefined when none is stored. */
+export async function scanSegmentLosses(
+  db: Db,
+  scanId: bigint,
+): Promise<Map<AccountScanRow["segment"], bigint> | undefined> {
+  const rows = await db
+    .select({ segment: accountScanSegments.segment, lossPerYear: accountScanSegments.lossPerYear })
+    .from(accountScanSegments)
+    .where(eq(accountScanSegments.scanId, scanId));
+  if (rows.length === 0) return undefined;
+  return new Map(rows.map((r) => [r.segment, r.lossPerYear]));
 }

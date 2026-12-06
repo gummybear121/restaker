@@ -50,6 +50,7 @@ describe("db schema", () => {
       ["network_snapshots", "max_total_reward"],
       ["network_snapshots", "unreserved"],
       ["account_scans", "balance"],
+      ["account_scan_segments", "loss_per_year"],
       ["clients", "allowance_cap"],
       ["clients", "allowance_remaining"],
       ["proposals", "stake"],
