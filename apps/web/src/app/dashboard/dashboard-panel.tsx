@@ -16,8 +16,8 @@ const node = (id: number | null) => (id === null ? "no node" : `node ${id}`);
 
 interface Props {
   /**
-   * The wallet's hedera_signMessage. lib/wallet.ts does not expose one yet, so the page passes nothing
-   * and sign-in stops after showing the challenge text.
+   * The wallet's hedera_signMessage (lib/wallet.ts). Absent when no Reown project ID is configured: then
+   * sign-in stops after showing the challenge text.
    */
   signMessage?: SignMessage;
 }

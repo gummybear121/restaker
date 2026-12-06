@@ -1,4 +1,4 @@
-import { DashboardPanel } from "./dashboard-panel.tsx";
+import { DashboardWithWallet } from "./dashboard-wallet.tsx";
 
 export const metadata = { title: "Dashboard · Restaker" };
 
@@ -11,7 +11,7 @@ export default function DashboardPage() {
         collected, and the allowance on record. Nothing is stored in this browser: the session lives in this
         tab and ends when you close it.
       </p>
-      <DashboardPanel />
+      <DashboardWithWallet />
     </main>
   );
 }

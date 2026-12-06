@@ -18,6 +18,11 @@ export interface Wallet {
   onAccount(listener: (account: string | null) => void): void;
   /** hedera_signAndExecuteTransaction with the verified bytes. Returns the transaction ID. */
   signAndExecute(move: PreparedStakeMove): Promise<string>;
+  /**
+   * hedera_signMessage: the wallet signs the text as '\x19Hedera Signed Message:\n' + length + text and
+   * returns a base64 SignatureMap (what POST /v1/auth/verify checks). Only for the connected account.
+   */
+  signMessage(accountId: string, message: string): Promise<string>;
 }
 
 let wallet: Promise<Wallet> | undefined;
@@ -71,6 +76,14 @@ async function init(projectId: string, network: StakeNetwork): Promise<Wallet> {
         transactionList: move.bytes,
       });
       return res.transactionId;
+    },
+    async signMessage(accountId, message) {
+      if (current !== accountId) throw new Error(`connected account ${current} is not ${accountId}`);
+      const res = await provider.hedera_signMessage({
+        signerAccountId: `hedera:${network}:${accountId}`,
+        message,
+      });
+      return res.signatureMap;
     },
   };
 }
