@@ -182,6 +182,7 @@ function executed(
 ): Extract<ReconcileOutcome, { kind: "executed" }> {
   const seconds = mirrorTimestampSeconds(tx.consensusTimestamp);
   const confirmedPd = periodOf(seconds);
+  const holder = p.ledgerHolder ?? p.accountId;
   return {
     kind: "executed",
     proposalId: p.id,
@@ -199,10 +200,11 @@ function executed(
       id: `move_executed:${p.id}`,
       pd: confirmedPd,
       ts: new Date(seconds * 1000).toISOString(),
-      c: p.ledgerHolder ?? p.accountId,
+      c: holder,
       from: p.fromNode ?? NOT_STAKED_NODE,
       to: p.toNode,
-      tx: tx.transactionId,
+      // A transaction ID starts with the payer's account, so it is not published for hashed holders.
+      ...(holder === p.accountId ? { tx: tx.transactionId } : {}),
       dec: p.id,
     },
   };

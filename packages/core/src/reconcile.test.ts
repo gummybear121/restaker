@@ -152,6 +152,16 @@ describe("reconcileProposal on real mainnet accounts", () => {
     });
     const r = reconcileProposal(p, dailyPaid, realUpdates, FETCHED);
     expect(r.kind === "executed" && r.event.c).toBe("h:0123456789abcdef");
+    // The holder's transaction ID would re-identify them, so it is left out of the public event...
+    expect(r.kind === "executed" && "tx" in r.event).toBe(false);
+    // ...but the reconciler still has it privately in the outcome.
+    expect(r.kind === "executed" && r.tx.transactionId).toBe("0.0.10928850-1794416860-000000000");
+  });
+
+  it("publishes the transaction ID when the holder is published by account ID", () => {
+    const p = proposal({ id: "p-20", pd: 20768, accountId: "0.0.10928850", fromNode: 3, toNode: 20 });
+    const r = reconcileProposal(p, dailyPaid, realUpdates, FETCHED);
+    expect(r.kind === "executed" && r.event.tx).toBe("0.0.10928850-1794416860-000000000");
   });
 
   it("node changed but no transactions given: asks for them", () => {
