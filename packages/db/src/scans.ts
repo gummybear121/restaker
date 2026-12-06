@@ -1,4 +1,4 @@
-import { and, count, desc, eq, sum } from "drizzle-orm";
+import { and, count, desc, eq, sql, sum } from "drizzle-orm";
 import { accountScans } from "./schema.ts";
 import type { Db } from "./store.ts";
 
@@ -79,4 +79,33 @@ export async function removedNodeStake(db: Db, scanId: bigint): Promise<RemovedN
   return rows
     .filter((r): r is typeof r & { nodeId: number } => r.nodeId !== null)
     .map((r) => ({ nodeId: r.nodeId, accounts: r.accounts, balance: BigInt(r.balance ?? "0") }));
+}
+
+export interface SegmentTotal {
+  segment: AccountScanRow["segment"];
+  accounts: number;
+  /** Σ balance, tinybar. */
+  stake: bigint;
+  /** The largest single balance in the segment, tinybar (for the dominance rule; never published). */
+  maxBalance: bigint;
+}
+
+/** Accounts and stake per segment in one scan: one grouped query on the scan's rows. */
+export async function segmentTotals(db: Db, scanId: bigint): Promise<SegmentTotal[]> {
+  const rows = await db
+    .select({
+      segment: accountScans.segment,
+      accounts: count(),
+      stake: sql<string>`coalesce(sum(${accountScans.balance}), 0)::text`,
+      maxBalance: sql<string>`coalesce(max(${accountScans.balance}), 0)::text`,
+    })
+    .from(accountScans)
+    .where(eq(accountScans.scanId, scanId))
+    .groupBy(accountScans.segment);
+  return rows.map((r) => ({
+    segment: r.segment,
+    accounts: r.accounts,
+    stake: BigInt(r.stake),
+    maxBalance: BigInt(r.maxBalance),
+  }));
 }

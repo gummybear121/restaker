@@ -5,6 +5,7 @@ import {
   latestScanId,
   oracleCandidates,
   removedNodeStake,
+  segmentTotals,
   storeAccountScan,
   type AccountScanRow,
 } from "../src/scans.ts";
@@ -93,6 +94,23 @@ describe.skipIf(!ownerUrl || !appUrl)("account scans (live database)", () => {
     ]);
     expect(await oracleCandidates(conn.db, SCAN_B, 7, 1)).toHaveLength(1);
     expect(await oracleCandidates(conn.db, SCAN_A, 7, 10)).toEqual([]);
+  });
+
+  it("totals accounts, stake and the largest balance per segment of one scan", async () => {
+    await conn.db.delete(accountScans).where(eq(accountScans.scanId, SCAN_B));
+    await storeAccountScan(conn.db, [
+      row(SCAN_B, "0.0.3001", 7_000_000_000_000n, 27, "removed"),
+      row(SCAN_B, "0.0.3002", 3_000_000_000_000n, 27, "removed"),
+      row(SCAN_B, "0.0.3003", 9_007_199_254_740_993n, 20, "over-cap"),
+      row(SCAN_B, "0.0.3004", 1_000_000_000_000n, null, "not-node-staked"),
+    ]);
+    const totals = await segmentTotals(conn.db, SCAN_B);
+    expect([...totals].sort((a, b) => a.segment.localeCompare(b.segment))).toEqual([
+      { segment: "not-node-staked", accounts: 1, stake: 1_000_000_000_000n, maxBalance: 1_000_000_000_000n },
+      { segment: "over-cap", accounts: 1, stake: 9_007_199_254_740_993n, maxBalance: 9_007_199_254_740_993n },
+      { segment: "removed", accounts: 2, stake: 10_000_000_000_000n, maxBalance: 7_000_000_000_000n },
+    ]);
+    expect(await segmentTotals(conn.db, 9_000_000_000_099n)).toEqual([]);
   });
 
   it("stores more rows than one insert chunk", async () => {

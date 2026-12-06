@@ -1,0 +1,101 @@
+import type { FastifyInstance } from "fastify";
+import { periodOf } from "@restaker/core";
+
+/**
+ * GET /v1/mainnet/segments: public totals from the newest stored account crawl (every mainnet account
+ * at or above the crawl's minimum balance, classified against that day's snapshot by core checkAccount).
+ *
+ * Totals only: no account ID and no per-account row. The same disclosure rules as the agent's
+ * segment-stats job apply to every published bucket:
+ * - fewer than 5 accounts: the count is published as "<5" and the stake is withheld;
+ * - one account holds more than half the bucket's stake: the stake is withheld.
+ * Only a whole crawl is ever stored (crawl-accounts), so the newest scan is a completed one.
+ */
+
+/** The stored classification (core checker.ts), in display order. */
+export const SEGMENT_ORDER = [
+  "removed",
+  "over-cap",
+  "stale",
+  "watch",
+  "declined",
+  "not-node-staked",
+  "fine",
+] as const;
+export type SegmentName = (typeof SEGMENT_ORDER)[number];
+
+export const MIN_PUBLIC_ACCOUNTS = 5;
+/** A bucket is dominated when one account holds more than this share of its stake (basis points). */
+export const DOMINANCE_BPS = 5_000n;
+
+export interface SegmentTotalRecord {
+  segment: SegmentName;
+  accounts: number;
+  /** Σ balance, tinybar. */
+  stake: bigint;
+  /** Largest single balance, tinybar; used for the dominance rule and never sent. */
+  maxBalance: bigint;
+}
+
+export interface SegmentScan {
+  /** The crawl's start time in Unix seconds (crawl-accounts uses it as the scan ID). */
+  scanId: bigint;
+  totals: readonly SegmentTotalRecord[];
+}
+
+export interface SegmentStore {
+  /** The newest stored scan, or undefined when no crawl has been stored. */
+  latest(): Promise<SegmentScan | undefined>;
+}
+
+export interface PublicSegmentRow {
+  segment: SegmentName;
+  accounts: number | "<5";
+  /** Σ balance in tinybar as a decimal string, or null when withheld. */
+  stakeTinybar: string | null;
+}
+
+export interface SegmentsResponse {
+  scanId: string;
+  /** The staking period (UTC day) the crawl classified against. */
+  period: number;
+  /** When the crawl started (ISO 8601). */
+  scannedAt: string;
+  segments: PublicSegmentRow[];
+  totals: { accounts: number; stakeTinybar: string };
+}
+
+export function publicSegment(segment: SegmentName, t: SegmentTotalRecord | undefined): PublicSegmentRow {
+  const accounts = t?.accounts ?? 0;
+  const stake = t?.stake ?? 0n;
+  if (accounts > 0 && accounts < MIN_PUBLIC_ACCOUNTS) return { segment, accounts: "<5", stakeTinybar: null };
+  const dominated = t !== undefined && stake > 0n && t.maxBalance * 10_000n > stake * DOMINANCE_BPS;
+  return { segment, accounts, stakeTinybar: dominated ? null : stake.toString() };
+}
+
+export function segmentsResponse(scan: SegmentScan): SegmentsResponse {
+  const seconds = Number(scan.scanId);
+  const byName = new Map(scan.totals.map((t) => [t.segment, t]));
+  return {
+    scanId: scan.scanId.toString(),
+    period: periodOf(seconds),
+    scannedAt: new Date(seconds * 1000).toISOString(),
+    segments: SEGMENT_ORDER.map((s) => publicSegment(s, byName.get(s))),
+    totals: {
+      accounts: scan.totals.reduce((n, t) => n + t.accounts, 0),
+      stakeTinybar: scan.totals.reduce((n, t) => n + t.stake, 0n).toString(),
+    },
+  };
+}
+
+export function registerSegmentRoutes(app: FastifyInstance, opts: { store: SegmentStore }): void {
+  app.get("/v1/mainnet/segments", async (_req, reply) => {
+    const scan = await opts.store.latest();
+    if (!scan) {
+      void reply.header("cache-control", "no-store");
+      return reply.code(404).send({ error: "not_found", message: "no account crawl has been stored yet" });
+    }
+    void reply.header("cache-control", "public, max-age=300");
+    return segmentsResponse(scan);
+  });
+}
