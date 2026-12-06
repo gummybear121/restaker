@@ -3,6 +3,7 @@ import { createDb, dbProposalSource } from "@restaker/db";
 import { fetchAccount, Mirror } from "@restaker/hedera";
 import { SnapshotCache } from "./checker.ts";
 import { createDbDashboardStore } from "./dashboard/db-store.ts";
+import { emptyDashboardStore } from "./dashboard/empty-store.ts";
 import { createDbSegmentStore } from "./segments/db-store.ts";
 import { createPublishedSegmentStore } from "./segments/published-store.ts";
 import type { ApiConfig } from "./config.ts";
@@ -42,7 +43,8 @@ export function createApi(config: ApiConfig) {
         : { handlerTimeoutMs: config.hardening.handlerTimeoutMs }),
     },
     checkCacheTtlMs: config.hardening.checkCacheTtlMs,
-    ...(conn ? { dashboard: { store: createDbDashboardStore(conn.db) } } : {}),
+    // Without a database no account is a client: the dashboard says so instead of a missing route.
+    dashboard: { store: conn ? createDbDashboardStore(conn.db) : emptyDashboardStore },
     // Without a database, the last published crawl (dated by its scannedAt).
     segments: { store: conn ? createDbSegmentStore(conn.db) : createPublishedSegmentStore() },
     ...(conn
