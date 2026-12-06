@@ -20,18 +20,26 @@ pulled through a capped HBAR allowance. Every decision, cost and fee is written 
   HBAR per day while nodes with room pay 4967 (1.81% APR). Six nodes are over the cap.
 - No wallet or tool automates node choice today.
 
-## What works now (Phase 1, day 1)
+## What works now (Phase 1, day 2)
 
-| Artefact                                                                                           | How to check it                                            |
-| -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| **Read-only account checker on live mainnet**                                                      | `pnpm --filter @restaker/agent agent check 0.0.10223690`   |
-| **Daily snapshot archive**, content-addressed, captured at 00:00:20 UTC by a daemon                | `agent snapshot`, then `agent verify` re-hashes every file |
-| **Reward engine** (`packages/core`): network rate, node rate, whole-HBAR stake, 365-day clamp, fee | `pnpm test`                                                |
-| **Payouts reproduced exactly** for 8 real daily-claiming accounts on 7 nodes                       | `packages/core/test/payout-reproduction.test.ts`           |
-| **Staking-move bytes** built server-side (SDK 2.90.1) and checked in the web app (SDK 2.79.0)      | `docs/verification/V12.md`                                 |
-| **Postgres store and HCS ledger outbox**: day 20792 stored, `snapshot:20792` queued                | `agent db-import`, `docs/verification/`                    |
-| **Health checks**: missed period, archive integrity, mirror lag, outbox backlog, agent balance     | `agent health`                                             |
-| **Public mirror limits measured** (V13): no 429 up to 49 RPS; `balance=false` breaks the filter    | `docs/verification/V13.md`                                 |
+| Artefact                                                                                            | How to check it                                            |
+| --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| **Read-only account checker on live mainnet**                                                       | `pnpm --filter @restaker/agent agent check 0.0.10223690`   |
+| **Public checker and node-health pages** (`/`, `/check`, `/move`) served from live mainnet data     | `apps/web`, API routes `/v1/mainnet/*` (task E6)           |
+| **Two consecutive days archived** (2026-12-05 and 2026-12-06), zero gaps, every hash re-verified    | `agent verify`                                             |
+| **Golden node-rate test: 31 of 31 nodes match exactly** (projected rate = next day's published)     | `agent report`                                             |
+| **V10 day 1 of 3**: stake on removed nodes counts in T (353,139,349 HBAR beyond live nodes)         | `docs/verification/V10.md`                                 |
+| **Daily snapshot archive**, content-addressed, captured at 00:00:20 UTC by a daemon                 | `agent snapshot`, then `agent verify` re-hashes every file |
+| **Reward engine** (`packages/core`): network rate, node rate, whole-HBAR stake, 365-day clamp, fee  | `pnpm test`                                                |
+| **Payouts reproduced exactly** for 8 real daily-claiming accounts on 7 nodes                        | `packages/core/test/payout-reproduction.test.ts`           |
+| **Staking-move bytes** built server-side (SDK 2.90.1) and checked in the web app (SDK 2.79.0)       | `docs/verification/V12.md`                                 |
+| **Postgres store and HCS ledger outbox**: both days stored, `snapshot:20792` and `:20793` queued    | `agent db-import`, `docs/verification/`                    |
+| **Health checks** every 10 min: missed period, archive, mirror lag, outbox, KMS, agent balance      | `agent health`                                             |
+| **Public mirror limits measured** (V13): no 429 up to 49 RPS; `balance=false` breaks the filter     | `docs/verification/V13.md`                                 |
+| **Allocator `wf-v1` and back-test harness** over archived days                                      | `packages/core`                                            |
+| **Account crawl** (≥10k HBAR, ≤10 req/s, stops if the mirror drops the balance filter); not run yet | `agent crawl-accounts --max-pages 1`                       |
+| **KMS signing (V11) tooling** with the negative control; ledger topic and key-list bootstrap        | `docs/verification/V11.md`, `docs/ops/agent-bootstrap.md`  |
+| **Cost accounting**: each ledger message's charged fee is booked; one `cost:hcs` message per day    | `agent ledger-costs`                                       |
 
 Example from the checker (2026-12-05, period 20792):
 
@@ -51,7 +59,9 @@ the 2026-12-05 snapshot × the whole-HBAR balance read from mirror history at 20
 construction. All inputs are saved mainnet responses with their URLs and SHA-256 hashes.
 
 **Archive anchor.** The 2026-12-05 snapshot has digest
-`13fbcd6967037a2788443b470091a555396b7950ec769b40fe98e0711a7f6b06`. Its ledger message is:
+`13fbcd6967037a2788443b470091a555396b7950ec769b40fe98e0711a7f6b06` and the 2026-12-06 snapshot
+`1419e9f84e08ae7a72a4361a343e703b368eed39dfc09c172fe7d989703692cf` (R = 4971). Both ledger messages
+are queued and will be the first messages on the topic. The first one is:
 
 ```json
 {
@@ -116,7 +126,8 @@ and fee scales with the network rate R, which falls when the 0.0.800 reserve dro
 packages/core     pure reward engine, schemas, ledger messages (no SDK, no I/O)
 packages/hedera   mirror client with failover, period detector, snapshots, transactions (SDK 2.90.1)
 packages/db       Postgres via drizzle-orm: archive store, append-only audit log, ledger outbox
-apps/agent        CLI and daemon: snapshot, verify, report, check, db-import, health
+apps/agent        CLI and daemon: snapshot, verify, report, check, db-import, health, crawl-accounts,
+                  ledger-write, ledger-costs, bootstrap, v11
 apps/api          prepares staking-move bytes for the holder's wallet
 apps/web          Next.js app on the wallet stack (SDK 2.79.0)
 ```
