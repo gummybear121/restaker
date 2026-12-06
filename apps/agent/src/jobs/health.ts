@@ -6,6 +6,7 @@ import { fetchAccount, kmsSigner } from "@restaker/hedera";
 import { z } from "zod";
 import type { FileArchive } from "../archive/file-archive.ts";
 import { ALERT_OFFSET_S } from "../daemon.ts";
+import { recordAgentBalance, recordOutboxBacklog } from "../telemetry.ts";
 
 /**
  * Observability baseline (build plan Phase 1 task G; `health` job every 10 min in Section 4.5).
@@ -94,6 +95,7 @@ export async function runHealth(
     guard("outbox-backlog", async () => {
       if (!deps.db) return { status: "skipped", detail: "no DATABASE_URL" };
       const pending = await countPendingLedgerMessages(deps.db);
+      recordOutboxBacklog(pending);
       const detail = `${pending} pending ledger message(s); limit ${t.outboxBacklog}`;
       return { status: pending <= t.outboxBacklog ? "ok" : "alert", detail };
     }),
@@ -107,6 +109,7 @@ export async function runHealth(
     guard("agent-balance", async () => {
       if (!deps.agentAccountId) return { status: "skipped", detail: "no agent account yet (needs V11)" };
       const { account } = await fetchAccount(deps.mirror, deps.agentAccountId);
+      recordAgentBalance(account.balance.balance);
       const ok = account.balance.balance >= t.minAgentBalance;
       return {
         status: ok ? "ok" : "alert",

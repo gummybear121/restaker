@@ -3,6 +3,7 @@ import type { Db } from "@restaker/db";
 import { defaultSleep, PeriodNotDetectedError } from "@restaker/hedera";
 import { importPeriod } from "./jobs/db-import.ts";
 import { queueHcsCost } from "./jobs/ledger-costs.ts";
+import { recordSnapshot, withSpan } from "./telemetry.ts";
 import type { Logger } from "./log.ts";
 import type { SnapshotJobDeps, SnapshotSummary } from "./jobs/snapshot.ts";
 import { PeriodNotOpenError, runSnapshotJob } from "./jobs/snapshot.ts";
@@ -46,9 +47,15 @@ export async function captureDay(
     const deadline = new Date(
       Math.max(now().getTime(), (periodStartSeconds(period) + ALERT_OFFSET_S) * 1000),
     );
+    const started = Date.now();
     try {
-      return await runSnapshotJob(deps, { period, waitUntil: deadline, sleep, now });
+      const summary = await withSpan("snapshot", { period }, () =>
+        runSnapshotJob(deps, { period, waitUntil: deadline, sleep, now }),
+      );
+      recordSnapshot({ period, durationMs: Date.now() - started, ok: true });
+      return summary;
     } catch (err) {
+      recordSnapshot({ period, durationMs: Date.now() - started, ok: false });
       if (periodOf(now().getTime() / 1000) > period) throw err;
       const late = err instanceof PeriodNotDetectedError || err instanceof PeriodNotOpenError;
       log[late ? "fatal" : "error"](

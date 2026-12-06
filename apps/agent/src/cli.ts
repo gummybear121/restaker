@@ -30,6 +30,13 @@ import { dbOutbox, runLedgerWriter, type LedgerWriterReport } from "./jobs/ledge
 import { buildReport, formatReport } from "./jobs/report.ts";
 import { runSnapshotJob } from "./jobs/snapshot.ts";
 import { createLogger, type Logger } from "./log.ts";
+import {
+  recordHealth,
+  recordMirrorFailover,
+  recordMirrorRetry,
+  shutdownTelemetry,
+  startTelemetry,
+} from "./telemetry.ts";
 import { runRamp } from "./verification/mirror-ramp.ts";
 
 /** Node account the ledger writer submits through; a failed send is re-signed after expiry. */
@@ -101,11 +108,15 @@ function ledgerWriterFor(
 function buildMirror(log: Logger, sources: ReturnType<typeof loadConfig>["mirrorSources"]): Mirror {
   return new Mirror(sources, {
     retry: {
-      onRetry: (i) =>
-        log.warn({ attempt: i.attempt, delayMs: i.delayMs, err: String(i.error) }, "mirror retry"),
+      onRetry: (i) => {
+        recordMirrorRetry(i);
+        log.warn({ attempt: i.attempt, delayMs: i.delayMs, err: String(i.error) }, "mirror retry");
+      },
     },
-    onFailover: (i) =>
-      log.error({ from: i.from, to: i.to, path: i.path, err: String(i.error) }, "mirror failover"),
+    onFailover: (i) => {
+      recordMirrorFailover(i);
+      log.error({ from: i.from, to: i.to, path: i.path, err: String(i.error) }, "mirror failover");
+    },
   });
 }
 
@@ -113,6 +124,7 @@ export async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   const config = loadConfig();
   const log = createLogger(config.logLevel);
+  startTelemetry({ log });
   const archive = new FileArchive(config.archiveDir);
 
   switch (command) {
@@ -448,6 +460,7 @@ export async function main(argv: string[]): Promise<number> {
             ),
           },
         });
+        recordHealth(checks);
         for (const c of checks) {
           log[c.status === "alert" ? "fatal" : "info"](c, c.status === "alert" ? `ALERT: ${c.name}` : c.name);
         }
@@ -484,9 +497,13 @@ export async function main(argv: string[]): Promise<number> {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   main(process.argv.slice(2)).then(
-    (code) => process.exit(code),
-    (err: unknown) => {
+    async (code) => {
+      await shutdownTelemetry();
+      process.exit(code);
+    },
+    async (err: unknown) => {
       process.stderr.write(`${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
+      await shutdownTelemetry();
       process.exit(1);
     },
   );
