@@ -11,6 +11,11 @@ import {
   KillSwitchError,
   listControls,
   setControl,
+  listLeavingSuggestions,
+  confirmLeaving,
+  rejectLeaving,
+  clearLeaving,
+  OpsError,
 } from "@restaker/db";
 import {
   awsKms,
@@ -37,6 +42,8 @@ import { formatCheck, runCheck } from "./jobs/check.ts";
 import { runAccountCrawl } from "./jobs/crawl-accounts.ts";
 import { accountIdHolderRef, dbReconcileStore, runReconcile, saltedHolderRef } from "./jobs/reconcile.ts";
 import { runReserveMonitor } from "./jobs/reserve-monitor.ts";
+import { dbNodeEventStore, formatNodeEventsSummary, runNodeEventsJob } from "./jobs/node-events.ts";
+import { attention, buildOpsView, formatOpsView, opsViewJson } from "./jobs/ops-view.ts";
 import { dbScanSource, runSegmentStats, SegmentStatsError } from "./jobs/segment-stats.ts";
 import {
   archiveSnapshots,
@@ -89,6 +96,10 @@ const USAGE = `restaker-agent <command>
                                              RESTAKER_NETWORK picks the mirror, default testnet; LEDGER_HOLDER_SALT hashes
                                              opted-in holders)
   reserve-monitor                            0.0.800 b, drain and projected 85M dates (base/stress); exit 1 on alert
+  node-events [--period N] [--no-mirror]     store node events and open leaving suggestions for review (DATABASE_URL)
+  leaving [list [--all] | confirm|reject|clear <node> --reason TEXT --actor NAME]
+                                             review leaving flags; only a confirmed flag excludes a node
+  ops [--json]                               operator view: outbox, controls, leaving flags, audit and health
   shadow-check [--period N | --from N --to N] [--mode shadow|actual] [--out FILE] [--json]
                                              proposals vs the next snapshots: buffer breaches, rate error (internal)
   segment-stats --out FILE [--scan-id N] [--min-hbar N]
@@ -467,6 +478,99 @@ export async function main(argv: string[]): Promise<number> {
           return 75;
         }
         throw e;
+      } finally {
+        await conn.close();
+      }
+    }
+    case "node-events": {
+      if (!config.databaseUrl) {
+        process.stderr.write("node-events needs DATABASE_URL\n");
+        return 64;
+      }
+      const { values } = parseArgs({
+        args: rest,
+        options: { period: { type: "string" }, "no-mirror": { type: "boolean" } },
+      });
+      const conn = createDb(config.databaseUrl);
+      try {
+        const summary = await runNodeEventsJob(
+          {
+            archive,
+            store: dbNodeEventStore(conn.db),
+            ...(values["no-mirror"] ? {} : { mirror: buildMirror(log, config.mirrorSources) }),
+          },
+          values.period ? { period: Number(values.period) } : {},
+        );
+        process.stdout.write(`${formatNodeEventsSummary(summary)}\n`);
+        return summary.mirror.status === "failed" ? 1 : 0;
+      } finally {
+        await conn.close();
+      }
+    }
+    case "leaving": {
+      if (!config.databaseUrl) {
+        process.stderr.write("leaving needs DATABASE_URL\n");
+        return 64;
+      }
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: { all: { type: "boolean" }, reason: { type: "string" }, actor: { type: "string" } },
+      });
+      const [action = "list", node] = positionals;
+      const conn = createDb(config.databaseUrl);
+      try {
+        if (action === "list") {
+          const suggestions = await listLeavingSuggestions(conn.db, { state: values.all ? "all" : "open" });
+          log.info({ suggestions }, "leaving suggestions");
+          return 0;
+        }
+        const review = { confirm: confirmLeaving, reject: rejectLeaving, clear: clearLeaving }[action];
+        if (!review || node === undefined || !/^\d+$/.test(node) || !values.reason || !values.actor) {
+          process.stderr.write(
+            "usage: leaving [list [--all]] | confirm|reject|clear <node> --reason TEXT --actor NAME\n",
+          );
+          return 64;
+        }
+        const result = await review(conn.db, Number(node), { reason: values.reason, actor: values.actor });
+        log.warn({ result }, `leaving ${action} node ${node}`);
+        return 0;
+      } catch (e) {
+        if (e instanceof OpsError) {
+          process.stderr.write(`leaving: ${e.message}\n`);
+          return 1;
+        }
+        throw e;
+      } finally {
+        await conn.close();
+      }
+    }
+    case "ops": {
+      if (!config.databaseUrl) {
+        process.stderr.write("ops needs DATABASE_URL\n");
+        return 64;
+      }
+      const { values } = parseArgs({ args: rest, options: { json: { type: "boolean" } } });
+      const conn = createDb(config.databaseUrl);
+      try {
+        const view = await buildOpsView({
+          db: conn.db,
+          health: {
+            mirror: buildMirror(log, config.mirrorSources),
+            archive,
+            ...(config.agentAccountId ? { agentAccountId: config.agentAccountId } : {}),
+            kms: {
+              client: awsKms(config.ledger.awsRegion),
+              keyIds: [config.ledger.kmsOperatorKeyId, config.ledger.kmsKeyId].filter(
+                (k): k is string => k !== undefined,
+              ),
+            },
+          },
+        });
+        process.stdout.write(
+          values.json ? `${JSON.stringify(opsViewJson(view), null, 2)}\n` : `${formatOpsView(view)}\n`,
+        );
+        return attention(view).length > 0 ? 1 : 0;
       } finally {
         await conn.close();
       }
