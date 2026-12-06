@@ -37,6 +37,26 @@ describe("confirmLedgerMessage on a real mainnet topic message", () => {
     });
   });
 
+  it("accepts the one-chunk info the SDK sends, and refuses a message split in several chunks", async () => {
+    const withChunk = async (number: number, total: number) => {
+      const routes = periodRoutes(20792);
+      const path = "/api/v1/topics/messages/1796486497.349050104";
+      const body = JSON.parse(routes.get(path) ?? "{}") as Record<string, unknown>;
+      routes.set(path, JSON.stringify({ ...body, chunk_info: { number, total } }));
+      const s = await startReplayServer(routes);
+      try {
+        const m = new Mirror([{ name: "replay", baseUrl: s.baseUrl }], {
+          retry: { sleep: async () => undefined },
+        });
+        return await confirmLedgerMessage(m, TX, TOPIC, PAYLOAD);
+      } finally {
+        await s.close();
+      }
+    };
+    expect((await withChunk(1, 1)).state).toBe("confirmed");
+    expect(await withChunk(1, 2)).toEqual({ state: "mismatch", reason: "message was chunked (1 of 2)" });
+  });
+
   it("reports a mismatch when the stored bytes differ from the payload", async () => {
     const r = await confirmLedgerMessage(mirror(), TX, TOPIC, `${PAYLOAD} `);
     expect(r).toEqual({ state: "mismatch", reason: "stored message differs from the payload" });

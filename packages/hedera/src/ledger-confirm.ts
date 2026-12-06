@@ -41,7 +41,8 @@ const MessageSchema = z.object({
   message: z.string(),
   running_hash: z.string(),
   sequence_number: z.bigint(),
-  chunk_info: z.unknown().nullable(),
+  // The SDK sends chunk info even for a one-chunk message, so the mirror reports {number: 1, total: 1}.
+  chunk_info: z.object({ number: z.bigint(), total: z.bigint() }).nullable().optional(),
 });
 
 export const transactionPath = (txId: string) => `/api/v1/transactions/${txId}`;
@@ -83,7 +84,9 @@ export async function confirmLedgerMessage(
     parseMirrorJson((await mirror.get(topicMessagePath(tx.consensus_timestamp))).text),
   );
   if (msg.topic_id !== topicId) return { state: "mismatch", reason: `message on topic ${msg.topic_id}` };
-  if (msg.chunk_info !== null) return { state: "mismatch", reason: "message was chunked" };
+  const chunk = msg.chunk_info;
+  if (chunk && (chunk.total !== 1n || chunk.number !== 1n))
+    return { state: "mismatch", reason: `message was chunked (${chunk.number} of ${chunk.total})` };
   const stored = Buffer.from(msg.message, "base64").toString("utf8");
   if (stored !== payload) return { state: "mismatch", reason: "stored message differs from the payload" };
   return {
