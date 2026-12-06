@@ -13,10 +13,12 @@ import type {
   AllowanceChangeState,
   AllowanceWatchRow,
   Db,
+  AllowanceSeen,
   NextFee,
   RecordAllowanceResult,
+  RecordAllowanceSeenResult,
 } from "@restaker/db";
-import { allowanceWatchClients, nextFees, recordAllowanceChange } from "@restaker/db";
+import { allowanceWatchClients, nextFees, recordAllowanceChange, recordAllowanceSeen } from "@restaker/db";
 import type { CryptoAllowance, Mirror } from "@restaker/hedera";
 import { fetchCryptoAllowance } from "@restaker/hedera";
 import { z } from "zod";
@@ -39,6 +41,9 @@ import type { HolderRef } from "./reconcile.ts";
  * then there is no timestamp to find the transaction by, nothing is published or recorded, and the run
  * reports it as unconfirmed and alerts "revoked" until it is resolved.
  *
+ * Every successful read also stores what is left of the allowance (`amount`, 0 when none is listed) and
+ * the run time in clients.allowance_remaining / allowance_seen_at, whether or not the cap changed.
+ *
  * The message's `ts` and `pd` are those of the consensus timestamp, so a re-run builds the same payload.
  * Privacy: the message id is `allowance:<tx>`, and a transaction ID starts with its payer (the holder),
  * so for a holder published as a salted hash the id is `allowance:<hash key>:<consensus seconds>`.
@@ -48,6 +53,8 @@ export interface AllowanceStore {
   watchedClients(): Promise<AllowanceWatchRow[]>;
   nextFees(accountIds: readonly string[]): Promise<Map<string, NextFee>>;
   recordChange(c: AllowanceChange): Promise<RecordAllowanceResult>;
+  /** Stores the remaining allowance and the read time; called for every allowance read. */
+  recordSeen(s: AllowanceSeen): Promise<RecordAllowanceSeenResult>;
 }
 
 export function dbAllowanceStore(db: Db): AllowanceStore {
@@ -55,6 +62,7 @@ export function dbAllowanceStore(db: Db): AllowanceStore {
     watchedClients: () => allowanceWatchClients(db),
     nextFees: (ids) => nextFees(db, ids),
     recordChange: (c) => recordAllowanceChange(db, c),
+    recordSeen: (s) => recordAllowanceSeen(db, s),
   };
 }
 
@@ -305,6 +313,14 @@ export async function runAllowanceWatch(
       ...(current ? { since: current.since } : {}),
       ...(nextFee ? { nextFee } : {}),
     });
+
+    // The remaining amount on every read, changed or not ("older": a later run already wrote; "not-found":
+    // the client is gone, which recordChange reports if it matters).
+    try {
+      await deps.store.recordSeen({ accountId, remaining: current?.remaining ?? 0n, seenAt: opts.now });
+    } catch (e) {
+      report.errors.push({ accountId, error: `remaining allowance not stored: ${errorText(e)}` });
+    }
 
     const change = allowanceChange(row.allowanceCap, current);
     if (!change) continue;

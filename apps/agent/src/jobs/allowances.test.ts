@@ -2,7 +2,14 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeLedgerMessage } from "@restaker/core";
-import type { AllowanceChange, AllowanceWatchRow, NextFee, RecordAllowanceResult } from "@restaker/db";
+import type {
+  AllowanceChange,
+  AllowanceSeen,
+  AllowanceWatchRow,
+  NextFee,
+  RecordAllowanceResult,
+  RecordAllowanceSeenResult,
+} from "@restaker/db";
 import { auditLog, clients, createDb, ledgerOutbox } from "@restaker/db";
 import { allowancePath, Mirror } from "@restaker/hedera";
 import { eq, like } from "drizzle-orm";
@@ -97,7 +104,13 @@ function memoryStore(rows: AllowanceWatchRow[], fees: Record<string, NextFee> = 
   const caps = new Map(rows.map((r) => [r.accountId, r.allowanceCap]));
   const outbox = new Map<string, string>();
   const recorded: AllowanceChange[] = [];
+  const seen: AllowanceSeen[] = [];
   const store: AllowanceStore = {
+    recordSeen: (s): Promise<RecordAllowanceSeenResult> => {
+      if (!caps.has(s.accountId)) return Promise.resolve("not-found");
+      seen.push(s);
+      return Promise.resolve("recorded");
+    },
     watchedClients: () =>
       Promise.resolve(rows.map((r) => ({ ...r, allowanceCap: caps.get(r.accountId) ?? null }))),
     nextFees: (ids) =>
@@ -114,7 +127,7 @@ function memoryStore(rows: AllowanceWatchRow[], fees: Record<string, NextFee> = 
       return Promise.resolve("recorded");
     },
   };
-  return { store, caps, outbox, recorded };
+  return { store, caps, outbox, recorded, seen };
 }
 
 const NOW = new Date("2026-12-06T09:10:00Z");
@@ -316,6 +329,45 @@ describe("runAllowanceWatch", () => {
     expect((await runAllowanceWatch(deps, { now: NOW })).alerts.map((a) => a.kind)).toEqual(["revoked"]);
   });
 
+  it("stores the remaining allowance on every read, changed or not; nothing for an unread holder", async () => {
+    const m = memoryStore([client(HOLDER), client("0.0.12")]);
+    const deps = { store: m.store, holderRef: accountIdHolderRef, agentAccountId: AGENT };
+    const later = new Date(NOW.getTime() + 3_600_000);
+    await runAllowanceWatch({ ...deps, mirror: replayMirror(routes).mirror }, { now: NOW });
+    // The next hour the cap is unchanged (nothing recorded) but the reading is stored again.
+    const again = await runAllowanceWatch({ ...deps, mirror: replayMirror(routes).mirror }, { now: later });
+    expect(again.changes.filter((c) => c.accountId === HOLDER)).toEqual([]);
+    expect(m.recorded).toHaveLength(1);
+    expect(m.seen).toEqual([
+      { accountId: HOLDER, remaining: 3n * HBAR, seenAt: NOW },
+      { accountId: HOLDER, remaining: 3n * HBAR, seenAt: later },
+    ]);
+    // No allowance listed: remaining 0.
+    const none = memoryStore([client(HOLDER, { allowanceCap: 4n * HBAR })]);
+    const { mirror } = replayMirror({ [allowancePath(HOLDER, NONE_AGENT)]: NO_ALLOWANCE });
+    await runAllowanceWatch(
+      { mirror, store: none.store, holderRef: accountIdHolderRef, agentAccountId: NONE_AGENT },
+      { now: NOW },
+    );
+    expect(none.seen).toEqual([{ accountId: HOLDER, remaining: 0n, seenAt: NOW }]);
+  });
+
+  it("reports a reading it could not store, and still records the change", async () => {
+    const m = memoryStore([client(HOLDER)]);
+    const store: AllowanceStore = {
+      ...m.store,
+      recordSeen: () => Promise.reject(new Error("connection reset")),
+    };
+    const report = await runAllowanceWatch(
+      { mirror: replayMirror(routes).mirror, store, holderRef: accountIdHolderRef, agentAccountId: AGENT },
+      { now: NOW },
+    );
+    expect(report.errors).toEqual([
+      { accountId: HOLDER, error: "remaining allowance not stored: connection reset" },
+    ]);
+    expect(report.changes).toMatchObject([{ state: "granted", result: "recorded" }]);
+  });
+
   it("does not publish when the transaction at the timestamp is not a successful approval", async () => {
     const m = memoryStore([client(HOLDER)]);
     const { mirror } = replayMirror({ ...routes, [allowanceTxPath(SINCE)]: NOT_APPROVAL_TX });
@@ -469,12 +521,21 @@ describe.skipIf(!ownerUrl || !appUrl)("runAllowanceWatch on the database", () =>
     expect(decodeLedgerMessage(queued?.payload ?? "")).toMatchObject({ c: hashOf(holder), cap: "400000000" });
     const [row] = await conn.db.select().from(clients).where(eq(clients.accountId, holder));
     expect(row?.allowanceCap).toBe(4n * HBAR);
+    expect(row).toMatchObject({ allowanceRemaining: 3n * HBAR, allowanceSeenAt: NOW });
     const audit = await owner.db.select().from(auditLog).where(eq(auditLog.entityId, holder));
     expect(audit).toMatchObject([
       { action: "allowance:granted", actor: "agent:allowances", after: { tx: TX } },
     ]);
 
-    const again = await runAllowanceWatch(deps, { now: NOW });
+    const later = new Date(NOW.getTime() + 3_600_000);
+    const again = await runAllowanceWatch(deps, { now: later });
     expect(again.changes.filter((c) => c.accountId === holder)).toEqual([]);
+    // No change, but the reading is stored again.
+    const [after] = await conn.db.select().from(clients).where(eq(clients.accountId, holder));
+    expect(after).toMatchObject({
+      allowanceCap: 4n * HBAR,
+      allowanceRemaining: 3n * HBAR,
+      allowanceSeenAt: later,
+    });
   });
 });

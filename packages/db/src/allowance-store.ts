@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { clientStatus, clientTier, walletKind } from "./schema.ts";
 import { auditLog, clients, feeAssessments, feeCollections, ledgerOutbox } from "./schema.ts";
 import { FEE_PULL_SUCCESS } from "./fee-store.ts";
@@ -13,6 +13,9 @@ import type { Db } from "./store.ts";
  * allowance was ever seen). The watcher alone writes it, so a change is "the mirror's granted amount
  * differs from allowance_cap". A change is one transaction: the new cap, the `allowance` outbox message
  * and an audit_log row, so the cap and its message exist together or not at all.
+ *
+ * clients.allowance_remaining and allowance_seen_at are the watcher's last reading of what is left of
+ * the allowance, written on every observation (recordAllowanceSeen), not only on cap changes.
  */
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -137,6 +140,43 @@ async function queueIn(tx: Tx, ledger: AllowanceChange["ledger"]): Promise<void>
     .onConflictDoNothing({ target: ledgerOutbox.msgId })
     .returning({ msgId: ledgerOutbox.msgId });
   if (inserted.length === 0) throw new Abort("ledger-conflict");
+}
+
+/** One read of a holder's allowance by the watcher. */
+export interface AllowanceSeen {
+  accountId: string;
+  /** What the agent may still pull, tinybar: the mirror's `amount`, 0 when it lists no allowance. */
+  remaining: bigint;
+  /** When it was read (the watcher's run time). */
+  seenAt: Date;
+}
+
+/** recorded: written. older: a later read is already stored; nothing written. not-found: no such client. */
+export type RecordAllowanceSeenResult = "recorded" | "older" | "not-found";
+
+/**
+ * Stores the remaining allowance and its read time (clients.allowance_remaining, allowance_seen_at) on
+ * every observation, changed or not. Not audited and not published: it is a reading, not a change of
+ * the cap. A read older than the stored one never overwrites it.
+ */
+export async function recordAllowanceSeen(db: Db, s: AllowanceSeen): Promise<RecordAllowanceSeenResult> {
+  if (s.remaining < 0n) throw new RangeError(`remaining allowance must not be negative: ${s.remaining}`);
+  const updated = await db
+    .update(clients)
+    .set({ allowanceRemaining: s.remaining, allowanceSeenAt: s.seenAt })
+    .where(
+      and(
+        eq(clients.accountId, s.accountId),
+        or(isNull(clients.allowanceSeenAt), lte(clients.allowanceSeenAt, s.seenAt)),
+      ),
+    )
+    .returning({ accountId: clients.accountId });
+  if (updated.length > 0) return "recorded";
+  const [exists] = await db
+    .select({ accountId: clients.accountId })
+    .from(clients)
+    .where(eq(clients.accountId, s.accountId));
+  return exists ? "older" : "not-found";
 }
 
 /** Records an observed allowance change (see the file comment). Idempotent on the message id. */

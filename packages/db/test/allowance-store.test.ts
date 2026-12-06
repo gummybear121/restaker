@@ -4,6 +4,7 @@ import {
   allowanceWatchClients,
   nextFees,
   recordAllowanceChange,
+  recordAllowanceSeen,
   type AllowanceChange,
 } from "../src/allowance-store.ts";
 import { migrateDatabase } from "../src/migrate.ts";
@@ -250,6 +251,42 @@ describe.skipIf(!ownerUrl || !appUrl)("allowance store (live database)", () => {
     expect(await capOf(4)).toBe(0n);
     expect((await mine()).map((r) => r.accountId)).not.toContain(acc(4));
     expect(await audits(4)).toEqual([expect.objectContaining({ action: "allowance:revoked" })]);
+  });
+
+  it("stores the remaining allowance and its read time on every observation, never going back", async () => {
+    const seenOf = async (n: number) =>
+      (
+        await conn.db
+          .select({
+            remaining: clients.allowanceRemaining,
+            seenAt: clients.allowanceSeenAt,
+            cap: clients.allowanceCap,
+          })
+          .from(clients)
+          .where(eq(clients.accountId, acc(n)))
+      )[0];
+    expect(await seenOf(7)).toEqual({ remaining: null, seenAt: null, cap: null });
+    const t1 = new Date("2026-12-06T09:00:00Z");
+    const t2 = new Date("2026-12-06T10:00:00Z");
+    expect(await recordAllowanceSeen(conn.db, { accountId: acc(7), remaining: 300n, seenAt: t1 })).toBe(
+      "recorded",
+    );
+    // The same cap an hour later, less left: written again; the cap and the audit log are untouched.
+    expect(await recordAllowanceSeen(conn.db, { accountId: acc(7), remaining: 120n, seenAt: t2 })).toBe(
+      "recorded",
+    );
+    expect(await seenOf(7)).toEqual({ remaining: 120n, seenAt: t2, cap: null });
+    expect(await recordAllowanceSeen(conn.db, { accountId: acc(7), remaining: 300n, seenAt: t1 })).toBe(
+      "older",
+    );
+    expect(await seenOf(7)).toEqual({ remaining: 120n, seenAt: t2, cap: null });
+    expect(await recordAllowanceSeen(conn.db, { accountId: acc(99), remaining: 0n, seenAt: t2 })).toBe(
+      "not-found",
+    );
+    await expect(
+      recordAllowanceSeen(conn.db, { accountId: acc(7), remaining: -1n, seenAt: t2 }),
+    ).rejects.toThrow(RangeError);
+    expect(await audits(7)).toEqual([]);
   });
 
   it("serialises two watchers recording the same change: one records, the other sees its message", async () => {
