@@ -3,7 +3,7 @@ import type { NodesResponse, SegmentsResponse } from "../lib/api.ts";
 import { apiGet } from "../lib/api.ts";
 import { crawlReading, fillLine, networkSummary } from "../lib/bento.ts";
 import { apr, count, hbar, percentBps } from "../lib/format.ts";
-import { TOPIC_ID } from "../lib/ledger.ts";
+import { LEDGER_NETWORK, TOPIC_ID } from "../lib/ledger.ts";
 import { CheckForm } from "./check-form.tsx";
 import { ConnectWallet } from "./connect-wallet.tsx";
 import { Fill, scalePosition } from "./fill-meter.tsx";
@@ -202,7 +202,13 @@ export default async function Home() {
             <h2 id="ledger-title" className="eyebrow">
               Public ledger
             </h2>
-            <p className="ledger-state">{TOPIC_ID.test(LEDGER_TOPIC) ? "Replayable" : "Not live yet"}</p>
+            <p className="ledger-state">
+              {TOPIC_ID.test(LEDGER_TOPIC)
+                ? LEDGER_NETWORK === "testnet"
+                  ? "Live on testnet"
+                  : "Live"
+                : "Not live yet"}
+            </p>
           </div>
           <ul className="ledger-legend">
             {LEDGER_TYPES.map(([code, what]) => (
@@ -214,7 +220,7 @@ export default async function Home() {
           </ul>
           <p className="ledger-note">
             {TOPIC_ID.test(LEDGER_TOPIC)
-              ? "Every message is on a public Hedera topic. Replay it in your browser."
+              ? `Every message is on public Hedera topic ${LEDGER_TOPIC}${LEDGER_NETWORK === "testnet" ? " (testnet)" : ""}. Replay it in your browser.`
               : "Publishing starts when the agent account goes live."}{" "}
             <a href="/ledger">Ledger replay</a>
           </p>

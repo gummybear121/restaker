@@ -2,7 +2,13 @@
 
 import { use, useEffect, useState } from "react";
 import { type LedgerReplay, replayLedger } from "@restaker/core";
-import { checkFeeBases, chooseTopic, fetchTopicMessages, hashscanTopicUrl } from "../../lib/ledger.ts";
+import {
+  checkFeeBases,
+  chooseTopic,
+  fetchTopicMessages,
+  hashscanTopicUrl,
+  LEDGER_NETWORK,
+} from "../../lib/ledger.ts";
 import { type BasisState, LedgerReport } from "./report.tsx";
 
 const ENV_TOPIC = process.env["NEXT_PUBLIC_LEDGER_TOPIC_ID"];
@@ -20,9 +26,9 @@ export default function LedgerPage({ searchParams }: Props) {
       <h1>Ledger replay</h1>
       <p className="lede">
         Restaker writes every snapshot, decision, fee and cost to a public Hedera Consensus Service topic.
-        This page reads that topic straight from the public mainnet mirror node, in your browser, checks every
-        message against the published schema, recomputes the books and rebuilds every fee&apos;s snapshot
-        basis. Nothing here comes from Restaker&apos;s own servers.
+        This page reads that topic straight from the public {LEDGER_NETWORK} mirror node, in your browser,
+        checks every message against the published schema, recomputes the books and rebuilds every fee&apos;s
+        snapshot basis. Nothing here comes from Restaker&apos;s own servers.
       </p>
 
       {choice.kind === "none" && (
@@ -123,7 +129,7 @@ function Replay({ topicId }: { topicId: string }) {
   if (load.state === "loading")
     return (
       <p className="muted" role="status">
-        Reading topic {topicLink} from the mainnet mirror…
+        Reading topic {topicLink} from the {LEDGER_NETWORK} mirror…
       </p>
     );
   if (load.state === "error")

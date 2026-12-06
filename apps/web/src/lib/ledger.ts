@@ -3,12 +3,18 @@ import { hbar } from "./format.ts";
 
 /**
  * Browser-side helpers for the `/ledger` replay page: which topic to read, how to page through the
- * public mainnet mirror, how to show tinybar amounts without rounding small costs to zero, how to
+ * public mirror of the ledger's network (NEXT_PUBLIC_LEDGER_NETWORK, mainnet unless set to testnet), how to show tinybar amounts without rounding small costs to zero, how to
  * group the messages for display, and an independent check of every fee's snapshot basis.
  * The P&L itself is `replayLedger` in @restaker/core.
  */
 
-export const MIRROR_ORIGIN = "https://mainnet-public.mirrornode.hedera.com";
+/** The network the ledger topic lives on: mainnet, or testnet while the agent runs there. */
+export const LEDGER_NETWORK: "mainnet" | "testnet" =
+  process.env["NEXT_PUBLIC_LEDGER_NETWORK"]?.trim() === "testnet" ? "testnet" : "mainnet";
+export const MIRROR_ORIGIN =
+  LEDGER_NETWORK === "testnet"
+    ? "https://testnet.mirrornode.hedera.com"
+    : "https://mainnet-public.mirrornode.hedera.com";
 export const TOPIC_ID = /^0\.0\.[1-9]\d{0,18}$/;
 
 export type TopicChoice =
@@ -40,11 +46,11 @@ export function nextPageUrl(next: unknown): string | null {
 }
 
 export function hashscanTransactionUrl(consensusTimestamp: string): string {
-  return `https://hashscan.io/mainnet/transaction/${consensusTimestamp}`;
+  return `https://hashscan.io/${LEDGER_NETWORK}/transaction/${consensusTimestamp}`;
 }
 
 export function hashscanTopicUrl(topicId: string): string {
-  return `https://hashscan.io/mainnet/topic/${topicId}`;
+  return `https://hashscan.io/${LEDGER_NETWORK}/topic/${topicId}`;
 }
 
 export interface TopicPages {
@@ -69,7 +75,7 @@ export async function fetchTopicMessages(
   while (url !== null) {
     if (pages >= maxPages) return { records, pages, truncated: true };
     const res = await doFetch(url, options.signal ? { signal: options.signal } : {});
-    if (res.status === 404) throw new Error(`topic ${topicId} was not found on mainnet`);
+    if (res.status === 404) throw new Error(`topic ${topicId} was not found on ${LEDGER_NETWORK}`);
     if (!res.ok) throw new Error(`the mirror answered HTTP ${res.status}`);
     const body = (await res.json()) as { messages?: unknown; links?: { next?: unknown } };
     if (!Array.isArray(body.messages)) throw new Error("the mirror response has no messages array");
