@@ -6,3 +6,6 @@ export * from "./network-config.ts";
 export * from "./reconcile-store.ts";
 export * from "./payout-store.ts";
 export * from "./controls.ts";
+export * from "./fee-store.ts";
+export * from "./ops-store.ts";
+export * from "./shadow-store.ts";

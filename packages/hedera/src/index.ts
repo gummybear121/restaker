@@ -19,3 +19,4 @@ export * from "./network-config.ts";
 export * from "./message-signature.ts";
 export * from "./payout-trigger.ts";
 export * from "./kms/rotation.ts";
+export * from "./fee-pull.ts";
