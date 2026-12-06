@@ -1,0 +1,11 @@
+{
+  "source": "https://mainnet-public.mirrornode.hedera.com",
+  "files": [
+    {
+      "file": "cryptoupdateaccount-0.0.10928850.json",
+      "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/transactions?account.id=0.0.10928850&transactiontype=CRYPTOUPDATEACCOUNT&result=success&order=desc&limit=1",
+      "fetched_at": "2026-12-05T21:38:31Z",
+      "note": "copied from apps/agent/test/fixtures/rate-oracle/0.0.10928850/002.json (same recording)"
+    }
+  ]
+}

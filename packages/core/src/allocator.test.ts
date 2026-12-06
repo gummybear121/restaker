@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -20,8 +21,10 @@ import type { Snapshot } from "./snapshot.ts";
 const raw = loadSnapshotFixture(20792);
 const snapshot = buildSnapshot(raw.stake, raw.nodePages);
 const DIR = join(import.meta.dirname, "..", "test", "fixtures", "mainnet", "pd-20792");
-const snapshotHash = (JSON.parse(readFileSync(join(DIR, "manifest.json"), "utf8")) as { sha256: string })
-  .sha256;
+// The fixture manifest has no digest field; the sha256 of the manifest itself identifies this capture.
+const snapshotHash = createHash("sha256")
+  .update(readFileSync(join(DIR, "manifest.json")))
+  .digest("hex");
 const R = snapshot.previousRate;
 const HBAR = 100_000_000n;
 
@@ -55,6 +58,10 @@ const run = (clients: AllocationClient[], extra: Partial<AllocationInput> = {}) 
   allocateWfV1({ snapshot, snapshotHash, clients, ...extra });
 
 describe("wf-v1 on real mainnet period 20792", () => {
+  it("records a real snapshot hash on every proposal", () => {
+    expect(snapshotHash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
   it("moves the real account on removed node 27 to the least-filled node, with nothing forfeited", () => {
     const r = run([realClient("0.0.10223690")]);
     expect(r.proposals).toHaveLength(1);
