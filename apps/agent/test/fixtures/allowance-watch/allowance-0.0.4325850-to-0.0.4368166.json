@@ -1,0 +1,1 @@
+{"allowances":[{"amount":2400000000,"amount_granted":6000000000,"owner":"0.0.4325850","spender":"0.0.4368166","timestamp":{"from":"1762658109.159382000","to":null}}],"links":{"next":"/api/v1/accounts/0.0.4325850/allowances/crypto?spender.id=0.0.4368166&limit=1"}}
