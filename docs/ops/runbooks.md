@@ -20,7 +20,7 @@ logs to `~/.restaker/daemon.log`.
 | Health check      | What it means                                                                  | Runbook                                              |
 | ----------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------- |
 | `period-captured` | Today's snapshot is not archived after 00:05 UTC                               | [Mirror outage](#mirror-outage)                      |
-| `mirror-lag`      | The newest mirror transaction is older than 60 s                               | [Mirror outage](#mirror-outage)                      |
+| `mirror-lag`      | The newest mirror transaction is older than 30 s                               | [Mirror outage](#mirror-outage)                      |
 | `mirror-errors`   | Over 2% of mirror requests got a 5xx, or over 5% got a 429                     | [Mirror outage](#mirror-outage)                      |
 | `formula-drift`   | Published R, or a node's published rate, is not what the engine computes       | [Formula drift](#formula-drift)                      |
 | `node-events`     | A node was created, updated, or deleted, or is absent today                    | [Node removal](#node-removal)                        |

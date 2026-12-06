@@ -80,7 +80,7 @@ export interface HealthThresholds {
 }
 
 export const DEFAULT_HEALTH_THRESHOLDS: HealthThresholds = {
-  mirrorLagSeconds: 60,
+  mirrorLagSeconds: 30, // Phase 4 C: "mirror lag over 30 s"
   outboxBacklog: 20,
   minAgentBalance: 50n * 100_000_000n, // 50 HBAR: weeks of HCS messages and payout triggers
   runwayDays: 14,
