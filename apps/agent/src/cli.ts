@@ -1,6 +1,7 @@
 #!/usr/bin/env -S npx tsx
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { capitalLedgerMessage, encodeLedgerMessage, periodOf } from "@restaker/core";
 import type { Db } from "@restaker/db";
@@ -39,6 +40,17 @@ import {
   setAgentKeyList,
 } from "@restaker/hedera";
 import { FileArchive } from "./archive/file-archive.ts";
+import {
+  archivedNodeIds,
+  BACKFILL_MIN_INTERVAL_MS,
+  dbCandidateSource,
+  fileBackfillWriter,
+  formatNodeLine,
+  pacedFetch,
+  parseBackfillRatesArgs,
+  RateBackfillError,
+  runRateBackfill,
+} from "./backfill/rate-backfill.ts";
 import { loadConfig } from "./config.ts";
 import { type DaemonJobs, runDaemon } from "./daemon.ts";
 import { formatCheck, runCheck } from "./jobs/check.ts";
@@ -141,6 +153,15 @@ const USAGE = `restaker-agent <command>
                                              weekly crawl of accounts at or above the minimum, classified against today's
                                              snapshot; prints segment totals and stake per removed node_id. ~1,057 pages
                                              of 100 at ≤10 req/s when --all. Only a whole crawl is stored (DATABASE_URL)
+  backfill-rates [--days N] [--nodes 3,4,5] [--out DIR] [--resume] [--min-coverage 0.8]
+                                             D4 (V13 fallback): rebuild each node's daily rate for the last N days
+                                             (default 365, every node in the latest archived snapshot) with the rate
+                                             oracle. Candidates per node: the newest stored crawl's node-staked,
+                                             rewards-on accounts, largest balance first (up to 5), until coverage
+                                             reaches --min-coverage. Serial at ≤10 req/s. Writes node-<id>.json as each
+                                             node finishes, then rates.json, to --out (default
+                                             ~/.restaker/backfill/rates-<UTC date>); --resume skips nodes already
+                                             written for the same period range. Exit 1 if a node failed (DATABASE_URL)
   health                                     period, archive, mirror lag, outbox, agent balance and runway, KMS,
                                              formula drift, node events and 0.0.800 reserve checks
   control [proposals|fee_pulls on|off --reason TEXT --actor NAME]
@@ -443,8 +464,13 @@ function feeEngineFor(
   };
 }
 
-function buildMirror(log: Logger, sources: ReturnType<typeof loadConfig>["mirrorSources"]): Mirror {
+function buildMirror(
+  log: Logger,
+  sources: ReturnType<typeof loadConfig>["mirrorSources"],
+  fetchImpl?: typeof fetch,
+): Mirror {
   return new Mirror(sources, {
+    ...(fetchImpl ? { fetch: fetchImpl } : {}),
     retry: {
       onRetry: (i) => {
         recordMirrorRetry(i);
@@ -1040,6 +1066,62 @@ export async function main(argv: string[]): Promise<number> {
         return 0;
       } finally {
         await conn?.close();
+      }
+    }
+    case "backfill-rates": {
+      if (!config.databaseUrl) {
+        process.stderr.write("backfill-rates needs DATABASE_URL (the stored crawl picks the candidates)\n");
+        return 64;
+      }
+      const parsed = parseBackfillRatesArgs(rest);
+      if (!parsed.ok) {
+        process.stderr.write(`backfill-rates: ${parsed.error}\n`);
+        return 64;
+      }
+      const a = parsed.args;
+      const now = new Date();
+      const out =
+        a.out ?? join(homedir(), ".restaker", "backfill", `rates-${now.toISOString().slice(0, 10)}`);
+      const paced = pacedFetch(fetch, { minIntervalMs: BACKFILL_MIN_INTERVAL_MS });
+      const conn = createDb(config.databaseUrl);
+      try {
+        const r = await runRateBackfill(
+          {
+            mirror: buildMirror(log, config.mirrorSources, paced.fetch),
+            candidates: dbCandidateSource(conn.db),
+            writer: fileBackfillWriter(out),
+            defaultNodes: () => archivedNodeIds(archive),
+            now: () => now,
+            requestCount: paced.requests,
+            onCandidate: (nodeId, c, coverage) =>
+              log.info(
+                { nodeId, account: c.accountId, outcome: c.outcome, added: c.added, coverage, err: c.error },
+                "backfill candidate",
+              ),
+            onNode: (n, resumed) => process.stdout.write(`${formatNodeLine(n, resumed)}\n`),
+          },
+          {
+            days: a.days,
+            minCoverage: a.minCoverage,
+            resume: a.resume,
+            // pacedFetch already holds every HTTP call (retries included) to ≤10 req/s.
+            pauseMs: 0,
+            ...(a.nodes ? { nodes: a.nodes } : {}),
+          },
+        );
+        const s = r.combined.summary;
+        process.stdout.write(
+          `periods ${r.fromPeriod}..${r.toPeriod - 1} from scan ${r.scanId}: ${s.nodes} nodes (${s.ok} ok, ${s.short} short, ${s.failed} failed, ${s.resumed} resumed), ${s.rates} rates, ${s.conflicts} conflicts, ${paced.requests()} requests → ${r.combinedPath}\n`,
+        );
+        return s.failed > 0 ? 1 : 0;
+      } catch (e) {
+        if (e instanceof RateBackfillError) {
+          process.stderr.write(`backfill-rates: ${e.message}\n`);
+          return 75;
+        }
+        throw e;
+      } finally {
+        await conn.close();
       }
     }
     case "ledger-costs": {
