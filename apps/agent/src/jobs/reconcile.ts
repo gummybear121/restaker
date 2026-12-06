@@ -1,8 +1,16 @@
-import { createHmac } from "node:crypto";
-import type { Account, AccountUpdate, OpenProposal, ReconcileOutcome } from "@restaker/core";
+import type {
+  Account,
+  AccountUpdate,
+  MoveExecutedEvent,
+  OpenProposal,
+  ReconcileOutcome,
+} from "@restaker/core";
 import {
   accountUpdates,
+  checkLedgerSalt,
   encodeLedgerMessage,
+  isHashedHolder,
+  ledgerHolder,
   MirrorTransactionsPageSchema,
   parseMirrorJson,
   periodStartSeconds,
@@ -38,22 +46,33 @@ export function dbReconcileStore(db: Db): ReconcileStore {
 
 /**
  * How a holder appears in the public ledger: the account ID, or a salted hash when they opted in.
- * Must throw rather than fall back to the account ID when it cannot hash.
+ * Must throw (or reject) rather than fall back to the account ID when it cannot hash.
  */
-export type HolderRef = (accountId: string, optHashInLedger: boolean) => string;
+export type HolderRef = (accountId: string, optHashInLedger: boolean) => string | Promise<string>;
 
-/** `h:` + the first 32 hex of HMAC-SHA256(salt, account ID); the ledger schema accepts 16 to 64. */
+/**
+ * Core's `ledgerHolder` with the deployment's salt: `h:` + the first 32 hex of HMAC-SHA256(salt,
+ * account ID) for holders who opted in. Checks the salt now, so a bad one fails at start-up.
+ */
 export function saltedHolderRef(salt: string): HolderRef {
-  if (salt.length < 16) throw new Error("the ledger holder salt must be at least 16 characters");
-  return (accountId, optHash) =>
-    optHash ? `h:${createHmac("sha256", salt).update(accountId).digest("hex").slice(0, 32)}` : accountId;
+  checkLedgerSalt(salt);
+  return (accountId, optHash) => ledgerHolder(accountId, salt, optHash);
 }
 
 /** For deployments without a salt: publishes account IDs and refuses holders who opted into a hash. */
-export const accountIdHolderRef: HolderRef = (accountId, optHash) => {
-  if (optHash) throw new Error(`${accountId} opted into a salted hash but no ledger salt is configured`);
-  return accountId;
-};
+export const accountIdHolderRef: HolderRef = (accountId, optHash) =>
+  ledgerHolder(accountId, undefined, optHash);
+
+/**
+ * The move_executed event as published: without `tx` when the holder is a salted hash, because a
+ * transaction ID starts with the payer's account and would re-identify them.
+ */
+function publishedMove(event: MoveExecutedEvent): MoveExecutedEvent {
+  if (!isHashedHolder(event.c)) return event;
+  const published = { ...event };
+  delete published.tx;
+  return published;
+}
 
 export interface ReconcileDeps {
   mirror: Mirror;
@@ -125,7 +144,7 @@ export function closeFor(outcome: ReconcileOutcome, actor: string): ProposalClos
           confirmedPd: outcome.confirmedPd,
           path: outcome.path,
         },
-        ledger: { msgId: outcome.event.id, payload: encodeLedgerMessage(outcome.event) },
+        ledger: { msgId: outcome.event.id, payload: encodeLedgerMessage(publishedMove(outcome.event)) },
         audit: {
           actor,
           detail: {
@@ -229,7 +248,7 @@ export async function runReconcile(deps: ReconcileDeps, opts: { now: Date }): Pr
           toNode: row.toNode,
           state: row.state,
           expiresAt: Math.floor(row.expiresAt.getTime() / 1000),
-          ledgerHolder: deps.holderRef(row.accountId, row.optHashInLedger),
+          ledgerHolder: await deps.holderRef(row.accountId, row.optHashInLedger),
         };
         const outcome = reconcileProposal(proposal, account, updates, now);
         const close = closeFor(outcome, actor);

@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeLedgerMessage, periodStartSeconds } from "@restaker/core";
@@ -229,12 +230,26 @@ describe("runReconcile on real mainnet responses", () => {
     const holderRef = saltedHolderRef("test-salt-0123456789");
     await runReconcile({ mirror, store: m.store, holderRef }, { now: FETCHED });
     const msg = decodeLedgerMessage(m.outbox.get("move_executed:p-20") ?? "");
-    expect(msg).toMatchObject({ c: holderRef("0.0.10928850", true) });
+    expect(msg).toMatchObject({ c: await holderRef("0.0.10928850", true) });
     if (msg.t !== "move_executed") throw new Error("wrong type");
     expect(msg.c).toMatch(/^h:[0-9a-f]{32}$/);
-    expect(m.outbox.get("move_executed:p-20")).not.toContain('"c":"0.0.10928850"');
-    // Known limit of schema v1: `tx` is the holder's transaction ID, whose payer part is the account.
-    expect(msg.tx.startsWith("0.0.10928850-")).toBe(true);
+    // `tx` (the holder's transaction ID, whose payer part is the account) is left out for a hashed
+    // holder, so nothing in the published line names the account.
+    expect(msg.tx).toBeUndefined();
+    expect(m.outbox.get("move_executed:p-20")).not.toContain("0.0.10928850");
+    // The execution keeps the transaction ID off the ledger, in the database.
+    expect(m.execs.get("p-20")?.txId.startsWith("0.0.10928850-")).toBe(true);
+  });
+
+  it("hashes exactly as the former local HMAC did: h: + 32 hex of HMAC-SHA256(salt, account)", async () => {
+    const salt = "test-salt-0123456789";
+    const holderRef = saltedHolderRef(salt);
+    for (const id of ["0.0.10928850", "0.0.99990201"]) {
+      expect(await holderRef(id, true)).toBe(
+        `h:${createHmac("sha256", salt).update(id).digest("hex").slice(0, 32)}`,
+      );
+      expect(await holderRef(id, false)).toBe(id);
+    }
   });
 
   it("leaves an opted-in holder open when no salt is configured", async () => {
