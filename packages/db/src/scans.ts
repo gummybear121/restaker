@@ -30,6 +30,36 @@ export async function latestScanId(db: Db): Promise<bigint | undefined> {
   return row?.scanId;
 }
 
+export interface OracleCandidateRow {
+  accountId: string;
+  /** Balance at crawl time, tinybar. */
+  balance: bigint;
+}
+
+/**
+ * Rate-oracle candidates for one node in one scan: accounts staked directly to the node that do not
+ * decline rewards, largest balance first, ties by account ID. Deterministic for a given scan.
+ */
+export async function oracleCandidates(
+  db: Db,
+  scanId: bigint,
+  nodeId: number,
+  limit: number,
+): Promise<OracleCandidateRow[]> {
+  return db
+    .select({ accountId: accountScans.accountId, balance: accountScans.balance })
+    .from(accountScans)
+    .where(
+      and(
+        eq(accountScans.scanId, scanId),
+        eq(accountScans.stakedNodeId, nodeId),
+        eq(accountScans.declineReward, false),
+      ),
+    )
+    .orderBy(desc(accountScans.balance), accountScans.accountId)
+    .limit(limit);
+}
+
 export interface RemovedNodeStake {
   nodeId: number;
   accounts: number;

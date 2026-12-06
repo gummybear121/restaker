@@ -1,7 +1,13 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrateDatabase } from "../src/migrate.ts";
-import { latestScanId, removedNodeStake, storeAccountScan, type AccountScanRow } from "../src/scans.ts";
+import {
+  latestScanId,
+  oracleCandidates,
+  removedNodeStake,
+  storeAccountScan,
+  type AccountScanRow,
+} from "../src/scans.ts";
 import { accountScans } from "../src/schema.ts";
 import { createDb } from "../src/store.ts";
 
@@ -68,6 +74,25 @@ describe.skipIf(!ownerUrl || !appUrl)("account scans (live database)", () => {
     expect(await removedNodeStake(conn.db, SCAN_B)).toEqual([
       { nodeId: 27, accounts: 1, balance: 1_000_000_000_000n },
     ]);
+  });
+
+  it("lists rate-oracle candidates: node-staked, rewards on, largest first, ties by account ID", async () => {
+    await conn.db.delete(accountScans).where(eq(accountScans.scanId, SCAN_B));
+    await storeAccountScan(conn.db, [
+      row(SCAN_B, "0.0.2001", 5_000_000_000_000n, 7, "watch"),
+      row(SCAN_B, "0.0.2002", 9_000_000_000_000n, 7, "watch"),
+      row(SCAN_B, "0.0.2003", 5_000_000_000_000n, 7, "watch"),
+      { ...row(SCAN_B, "0.0.2004", 99_000_000_000_000n, 7, "watch"), declineReward: true },
+      row(SCAN_B, "0.0.2005", 99_000_000_000_000n, 8, "watch"),
+      row(SCAN_B, "0.0.2006", 99_000_000_000_000n, null, "not-node-staked"),
+    ]);
+    expect(await oracleCandidates(conn.db, SCAN_B, 7, 10)).toEqual([
+      { accountId: "0.0.2002", balance: 9_000_000_000_000n },
+      { accountId: "0.0.2001", balance: 5_000_000_000_000n },
+      { accountId: "0.0.2003", balance: 5_000_000_000_000n },
+    ]);
+    expect(await oracleCandidates(conn.db, SCAN_B, 7, 1)).toHaveLength(1);
+    expect(await oracleCandidates(conn.db, SCAN_A, 7, 10)).toEqual([]);
   });
 
   it("stores more rows than one insert chunk", async () => {
