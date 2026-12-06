@@ -31,8 +31,8 @@ interface FakeAccount {
   hbar: bigint;
   paidIn: number[];
   rate: (period: number) => bigint;
-  /** Period of the last CRYPTOUPDATEACCOUNT, if any. */
-  updatedIn?: number;
+  /** Node at 00:00 UTC of a period, from the account's history; default `node` (today's). */
+  nodeAt?: (period: number) => number | null;
 }
 
 const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
@@ -46,7 +46,7 @@ const json = (v: unknown) =>
     },
   );
 
-/** A mirror over synthetic accounts, speaking the four endpoints runRateOracle reads. */
+/** A mirror over synthetic accounts, speaking the endpoints runRateOracle reads. */
 function fakeMirror(accounts: Record<string, FakeAccount>) {
   const log: string[] = [];
   const fetchFake: typeof fetch = async (input) => {
@@ -58,25 +58,32 @@ function fakeMirror(accounts: Record<string, FakeAccount>) {
     if (m?.[1]) {
       const a = accounts[m[1]];
       if (!a) return notFound;
+      const at = q.get("timestamp");
+      if (at === null) {
+        return json({
+          account: m[1],
+          balance: { balance: a.hbar * HBAR, timestamp: ts(TO) },
+          deleted: false,
+          decline_reward: false,
+          pending_reward: 0,
+          staked_node_id: a.node,
+          staked_account_id: null,
+          stake_period_start: null,
+        });
+      }
+      // History at 00:00 UTC of period P: last rewarded in L < P means stake_period_start = L − 1.
+      const period = Number(/^lte:(\d+)\.0{9}$/.exec(at)?.[1]) / 86_400;
+      const last = Math.max(...a.paidIn.filter((p) => p < period));
       return json({
         account: m[1],
-        balance: { balance: a.hbar * HBAR, timestamp: ts(TO) },
+        balance: { balance: a.hbar * HBAR + 12_345n, timestamp: ts(period - 1) },
         deleted: false,
         decline_reward: false,
         pending_reward: 0,
-        staked_node_id: a.node,
+        staked_node_id: a.nodeAt?.(period) ?? a.node,
         staked_account_id: null,
-        stake_period_start: null,
+        stake_period_start: Number.isFinite(last) ? `${periodStartSeconds(last - 1)}.000000000` : null,
       });
-    }
-    if (u.pathname === "/api/v1/transactions") {
-      const a = accounts[q.get("account.id") ?? ""];
-      if (!a) return notFound;
-      const txs =
-        a.updatedIn === undefined
-          ? []
-          : [{ consensus_timestamp: ts(a.updatedIn), name: "CRYPTOUPDATEACCOUNT", result: "SUCCESS" }];
-      return json({ transactions: txs, links: { next: null } });
     }
     m = /^\/api\/v1\/accounts\/([\d.]+)\/rewards$/.exec(u.pathname);
     if (m?.[1]) {
@@ -88,12 +95,6 @@ function fakeMirror(accounts: Record<string, FakeAccount>) {
         .filter((p) => periodStartSeconds(p) >= gte)
         .map((p) => ({ account_id: id, amount: a.hbar * a.rate(p - 1), timestamp: ts(p) }));
       return json({ rewards, links: { next: null } });
-    }
-    if (u.pathname === "/api/v1/balances") {
-      const id = q.get("account.id") ?? "";
-      const a = accounts[id];
-      if (!a) return notFound;
-      return json({ timestamp: ts(FROM - 1), balances: [{ account: id, balance: a.hbar * HBAR + 12_345n }] });
     }
     return notFound;
   };
@@ -202,7 +203,7 @@ describe("runRateBackfill", () => {
     expect(r.combined.rates[String(FROM + 7)]?.["2"]).toMatchObject({ rate: 2401n, accountId: "0.0.202" });
   });
 
-  it("records a conflict and keeps the first candidate's rate", async () => {
+  it("records a conflict and gives the period no rate, even from a later candidate", async () => {
     const accounts = {
       "0.0.301": { node: 3, hbar: 1_000_000n, paidIn: range(FROM, FROM + 5), rate: flat(2400n) },
       "0.0.302": {
@@ -211,30 +212,26 @@ describe("runRateBackfill", () => {
         paidIn: range(FROM + 2, TO),
         rate: (p: number) => (p === FROM + 3 ? 2399n : 2400n),
       },
+      // Agrees with 0.0.301 on FROM + 3, but a conflicted period stays empty
+      "0.0.303": { node: 3, hbar: 1_000_000n, paidIn: range(FROM, TO), rate: flat(2400n) },
     };
-    const r = await runRateBackfill(deps(accounts, candidateSource({ 3: ["0.0.301", "0.0.302"] })), {
-      days: DAYS,
-      nodes: [3],
-      minCoverage: 1,
-    });
+    const r = await runRateBackfill(
+      deps(accounts, candidateSource({ 3: ["0.0.301", "0.0.302", "0.0.303"] })),
+      { days: DAYS, nodes: [3], minCoverage: 1 },
+    );
     const n = r.nodes[0];
     expect(n?.conflicts).toEqual([
       {
         period: FROM + 3,
-        kept: { accountId: "0.0.301", rate: 2400n },
+        first: { accountId: "0.0.301", rate: 2400n },
         other: { accountId: "0.0.302", rate: 2399n },
       },
     ]);
-    expect(n?.observations.find((o) => o.period === FROM + 3)).toMatchObject({
-      rate: 2400n,
-      accountId: "0.0.301",
-    });
+    expect(n?.observations.find((o) => o.period === FROM + 3)).toBeUndefined();
+    expect(n?.gaps).toEqual([FROM + 3]);
     // The overlapping periods that agree are confirmations
-    expect(n?.observations.find((o) => o.period === FROM + 2)?.confirmedBy).toEqual(["0.0.302"]);
-    expect(r.combined.rates[String(FROM + 3)]?.["3"]).toMatchObject({
-      rate: 2400n,
-      conflicts: [{ accountId: "0.0.302", rate: 2399n }],
-    });
+    expect(n?.observations.find((o) => o.period === FROM + 2)?.confirmedBy).toEqual(["0.0.302", "0.0.303"]);
+    expect(r.combined.rates[String(FROM + 3)]?.["3"]).toBeUndefined();
     expect(r.combined.summary.conflicts).toBe(1);
   });
 
@@ -276,22 +273,28 @@ describe("runRateBackfill", () => {
     expect(r.nodes[1]).toMatchObject({ status: "short", coverage: 0, candidates: [] });
   });
 
-  it("trusts only periods after the candidate's last staking change", async () => {
+  it("uses a candidate only for days its history shows it on the node, not by today's node", async () => {
     const accounts = {
+      // On node 1 until it moved to node 8 during FROM + 2: FROM + 2 still starts on node 1
       "0.0.801": {
         node: 8,
         hbar: 1_000_000n,
         paidIn: range(FROM, TO),
         rate: flat(2400n),
-        updatedIn: FROM + 1,
+        nodeAt: (p: number) => (p <= FROM + 2 ? 1 : 8),
       },
     };
     const r = await runRateBackfill(deps(accounts, candidateSource({ 8: ["0.0.801"] })), {
       days: DAYS,
       nodes: [8],
     });
-    expect(r.nodes[0]?.observations[0]?.period).toBe(FROM + 2);
-    expect(r.nodes[0]?.candidates[0]?.stakedSince).toBe(FROM + 2);
+    const n = r.nodes[0];
+    expect(n?.observations.map((o) => o.period)).toEqual(range(FROM + 3, TO - 1));
+    expect(n?.candidates[0]?.rejections.map((x) => [x.period, x.reason])).toEqual([
+      [FROM, `staked to node 1 at the start of period ${FROM}, not node 8`],
+      [FROM + 1, `staked to node 1 at the start of period ${FROM + 1}, not node 8`],
+      [FROM + 2, `staked to node 1 at the start of period ${FROM + 2}, not node 8`],
+    ]);
   });
 
   it("fails clearly when no crawl is stored", async () => {
@@ -320,8 +323,8 @@ describe("runRateBackfill", () => {
       nodes: [1],
       pauseMs: 137,
     });
-    // 3 balance reads + 1 gap between candidates + 7 balance reads
-    expect(sleeps).toEqual(Array.from({ length: 11 }, () => 137));
+    // History at the start of FROM..FROM+3 (4 reads) + 1 gap between candidates + FROM+3..TO (8 reads)
+    expect(sleeps).toEqual(Array.from({ length: 13 }, () => 137));
   });
 });
 
@@ -408,6 +411,40 @@ describe("on recorded mainnet responses", () => {
     expect(r).toMatchObject({ requests: 9 });
     expect(paced.requests()).toBe(9);
   });
+
+  it("node 4, 20460..20699: the 17 conflicts of the 2026-12-06 run are gone, from the same two accounts", async () => {
+    // Recorded 2026-12-06. 0.0.1892873 was on node 1 until 2026-08-31; the old rule read it as node 4.
+    const base = join(import.meta.dirname, "..", "..", "test", "fixtures", "rate-oracle", "node-4-to-20700");
+    const replay = replayRecorded([join(base, "0.0.10060577"), join(base, "0.0.1892873")]);
+    const mirror = new Mirror([{ name: "replay", baseUrl: "https://mainnet-public.mirrornode.hedera.com" }], {
+      fetch: replay.fetch,
+      retry: { sleep: async () => undefined },
+    });
+    const r = await runRateBackfill(
+      {
+        mirror,
+        candidates: candidateSource({ 4: ["0.0.10060577", "0.0.1892873"] }),
+        writer: memoryWriter(),
+        defaultNodes: () => [4],
+        now: () => new Date("2026-09-04T00:00:00Z"),
+        sleep,
+      },
+      { days: 240 },
+    );
+    const n = r.nodes[0];
+    expect(n?.conflicts).toEqual([]);
+    expect(n?.candidates.map((c) => [c.accountId, c.outcome, c.observations, c.added])).toEqual([
+      ["0.0.10060577", "used", 17, 17],
+      ["0.0.1892873", "used", 1, 1],
+    ]);
+    // Conflict days: 0.0.10060577's rate where it has one (20670: 5292, not node 1's 4878 via 0.0.1892873);
+    // none where only 0.0.1892873 was paid (20693: its 4904 is node 1's).
+    const rate = (p: number) => n?.observations.find((o) => o.period === p)?.rate;
+    expect([20670, 20675, 20693].map(rate)).toEqual([5292n, 5311n, undefined]);
+    expect(rate(20698)).toBe(5225n);
+    // 20464: neither account was on node 4 that day, so node 4 has no rate from them.
+    expect(rate(20464)).toBeUndefined();
+  });
 });
 
 describe("pacedFetch", () => {
@@ -441,7 +478,14 @@ describe("parseBackfillRatesArgs", () => {
   it("defaults to 365 days, every node and 0.8 coverage", () => {
     expect(parseBackfillRatesArgs([])).toEqual({
       ok: true,
-      args: { days: 365, nodes: undefined, out: undefined, resume: false, minCoverage: 0.8 },
+      args: {
+        days: 365,
+        nodes: undefined,
+        out: undefined,
+        resume: false,
+        minCoverage: 0.8,
+        maxCandidates: undefined,
+      },
     });
   });
 
@@ -457,10 +501,12 @@ describe("parseBackfillRatesArgs", () => {
         "--resume",
         "--min-coverage",
         "0.5",
+        "--max-candidates",
+        "12",
       ]),
     ).toEqual({
       ok: true,
-      args: { days: 3, nodes: [3, 4, 5], out: "/tmp/x", resume: true, minCoverage: 0.5 },
+      args: { days: 3, nodes: [3, 4, 5], out: "/tmp/x", resume: true, minCoverage: 0.5, maxCandidates: 12 },
     });
   });
 
@@ -472,6 +518,8 @@ describe("parseBackfillRatesArgs", () => {
     [["--nodes", ""]],
     [["--min-coverage", "0"]],
     [["--min-coverage", "1.2"]],
+    [["--max-candidates", "0"]],
+    [["--max-candidates", "2.5"]],
     [["--bogus"]],
     [["extra"]],
   ])("rejects %j", (args) => {

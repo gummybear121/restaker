@@ -21,8 +21,9 @@ import { runRateOracle } from "./rate-oracle.ts";
  * decline_reward = false, largest balance first, ties by account ID. Large accounts claim more often
  * and their whole-HBAR rounding error is smaller. Candidates are run in that order until the node's
  * coverage reaches minCoverage or maxCandidatesPerNode candidates are spent. An account that is now
- * staked elsewhere is skipped. When two candidates disagree on a period, the first value stays and
- * the disagreement is reported as a conflict.
+ * staked elsewhere is skipped. Being on the node today proves nothing about the past, so the runner
+ * checks the account's history at both ends of every period it uses (core oracleObservations). When two
+ * candidates still disagree on a period, the period is dropped (ADR-0013) and the disagreement reported.
  *
  * Requests are serial. Pacing to ≤ 10 RPS is done by pacedFetch under the mirror (every HTTP call,
  * retries included) plus an optional pause between balance reads and between candidates.
@@ -34,6 +35,11 @@ export const DEFAULT_MAX_CANDIDATES = 5;
 export const DEFAULT_PAUSE_MS = 100;
 /** ≤ 10 RPS on the public mirror for this run (V13 b measured the budget at ≤ 40). */
 export const BACKFILL_MIN_INTERVAL_MS = 100;
+/**
+ * Method tag in every node file and rates.json. v2 reads the node from the account's history per
+ * period; v1 files (2026-12-06 run) trusted the current node and are never resumed.
+ */
+export const RATE_ORACLE_METHOD = "rate-oracle-v2";
 
 export class RateBackfillError extends Error {
   override name = "RateBackfillError";
@@ -96,7 +102,6 @@ const CandidateTriedSchema = z.object({
   /** used: observations merged; moved: now staked elsewhere, discarded; error: the run threw. */
   outcome: z.enum(["used", "moved", "error"]),
   stakedNodeId: int.nullable(),
-  stakedSince: int.nullable(),
   requests: int,
   payouts: int,
   observations: int,
@@ -106,13 +111,15 @@ const CandidateTriedSchema = z.object({
   error: z.string().nullable(),
 });
 
+/** Two candidates' rates for one period; the period gets no rate. */
 const RateConflictSchema = z.object({
   period: int,
-  kept: z.object({ accountId: z.string(), rate: z.bigint() }),
+  first: z.object({ accountId: z.string(), rate: z.bigint() }),
   other: z.object({ accountId: z.string(), rate: z.bigint() }),
 });
 
 export const NodeBackfillSchema = z.object({
+  method: z.literal(RATE_ORACLE_METHOD),
   nodeId: int,
   scanId: z.bigint(),
   days: int,
@@ -122,7 +129,7 @@ export const NodeBackfillSchema = z.object({
   minCoverage: real,
   /** ok: coverage ≥ minCoverage; short: candidates ran out below it; failed: the node errored. */
   status: z.enum(["ok", "short", "failed"]),
-  /** Periods with a rate ÷ days. */
+  /** Periods with a rate ÷ days. Conflicting periods have none. */
   coverage: real,
   observations: z.array(RateObservationSchema),
   candidates: z.array(CandidateTriedSchema),
@@ -145,12 +152,10 @@ export interface CombinedRateEntry {
   stakeHbar: bigint;
   payoutTimestamp: string;
   confirmedBy: string[];
-  /** Present when another candidate gave a different rate; the value above is the first one. */
-  conflicts?: { accountId: string; rate: bigint }[];
 }
 
 export interface CombinedRates {
-  method: "rate-oracle";
+  method: typeof RATE_ORACLE_METHOD;
   generatedAt: string;
   scanId: bigint;
   days: number;
@@ -383,6 +388,8 @@ interface NodeContext {
 async function backfillNode(nodeId: number, ctx: NodeContext): Promise<NodeBackfill> {
   const { deps, days, fromPeriod, toPeriod } = ctx;
   const byPeriod = new Map<number, RateObservation>();
+  /** Periods two candidates disagreed on: dropped, and never refilled by a later candidate. */
+  const conflicted = new Set<number>();
   const candidates: CandidateTried[] = [];
   const conflicts: RateConflict[] = [];
   const coverage = () => byPeriod.size / days;
@@ -399,7 +406,6 @@ async function backfillNode(nodeId: number, ctx: NodeContext): Promise<NodeBackf
         balance: c.balance,
         outcome: "used",
         stakedNodeId: null,
-        stakedSince: null,
         requests: 0,
         payouts: 0,
         observations: 0,
@@ -415,7 +421,6 @@ async function backfillNode(nodeId: number, ctx: NodeContext): Promise<NodeBackf
           sleep: ctx.sleep,
         });
         tried.stakedNodeId = run.nodeId;
-        tried.stakedSince = run.stakedSince ?? null;
         tried.requests = run.requests;
         tried.payouts = run.payouts;
         tried.observations = run.observations.length;
@@ -425,7 +430,7 @@ async function backfillNode(nodeId: number, ctx: NodeContext): Promise<NodeBackf
           tried.error = `now staked to node ${run.nodeId}; observations discarded`;
         } else {
           for (const o of run.observations) {
-            if (o.period < fromPeriod || o.period >= toPeriod) continue;
+            if (o.period < fromPeriod || o.period >= toPeriod || conflicted.has(o.period)) continue;
             const kept = byPeriod.get(o.period);
             if (!kept) {
               byPeriod.set(o.period, {
@@ -443,9 +448,11 @@ async function backfillNode(nodeId: number, ctx: NodeContext): Promise<NodeBackf
             } else {
               conflicts.push({
                 period: o.period,
-                kept: { accountId: kept.accountId, rate: kept.rate },
+                first: { accountId: kept.accountId, rate: kept.rate },
                 other: { accountId: o.accountId, rate: o.rate },
               });
+              byPeriod.delete(o.period);
+              conflicted.add(o.period);
             }
           }
         }
@@ -466,6 +473,7 @@ async function backfillNode(nodeId: number, ctx: NodeContext): Promise<NodeBackf
   for (let p = fromPeriod; p < toPeriod; p++) if (!byPeriod.has(p)) gaps.push(p);
   const cov = coverage();
   return {
+    method: RATE_ORACLE_METHOD,
     nodeId,
     scanId: ctx.scanId,
     days,
@@ -501,9 +509,6 @@ function combine(
   for (let p = meta.fromPeriod; p < meta.toPeriod; p++) rates[String(p)] = {};
   for (const n of nodes) {
     for (const o of n.observations) {
-      const others = n.conflicts
-        .filter((c) => c.period === o.period)
-        .map((c) => ({ accountId: c.other.accountId, rate: c.other.rate }));
       const day = (rates[String(o.period)] ??= {});
       day[String(n.nodeId)] = {
         rate: o.rate,
@@ -511,13 +516,12 @@ function combine(
         stakeHbar: o.stakeHbar,
         payoutTimestamp: o.payoutTimestamp,
         confirmedBy: o.confirmedBy,
-        ...(others.length > 0 ? { conflicts: others } : {}),
       };
     }
   }
   const count = (s: NodeBackfill["status"]) => nodes.filter((n) => n.status === s).length;
   return {
-    method: "rate-oracle",
+    method: RATE_ORACLE_METHOD,
     generatedAt: meta.generatedAt,
     scanId: meta.scanId,
     days: meta.days,
@@ -574,9 +578,10 @@ export interface BackfillRatesArgs {
   out: string | undefined;
   resume: boolean;
   minCoverage: number;
+  maxCandidates: number | undefined;
 }
 
-/** `backfill-rates [--days N] [--nodes 3,4,5] [--out DIR] [--resume] [--min-coverage 0.8]` */
+/** `backfill-rates [--days N] [--nodes 3,4,5] [--out DIR] [--resume] [--min-coverage 0.8] [--max-candidates N]` */
 export function parseBackfillRatesArgs(
   args: string[],
 ): { ok: true; args: BackfillRatesArgs } | { ok: false; error: string } {
@@ -592,6 +597,7 @@ export function parseBackfillRatesArgs(
         out: { type: "string" },
         resume: { type: "boolean" },
         "min-coverage": { type: "string" },
+        "max-candidates": { type: "string" },
       },
     }));
   } catch (e) {
@@ -614,9 +620,16 @@ export function parseBackfillRatesArgs(
   if (!(minCoverage > 0 && minCoverage <= 1)) {
     return { ok: false, error: "--min-coverage must be a number in (0, 1]" };
   }
+  let maxCandidates: number | undefined;
+  if (values["max-candidates"] !== undefined) {
+    if (!/^\d+$/.test(values["max-candidates"]) || Number(values["max-candidates"]) < 1) {
+      return { ok: false, error: "--max-candidates must be a whole number ≥ 1" };
+    }
+    maxCandidates = Number(values["max-candidates"]);
+  }
   if (values.out === "") return { ok: false, error: "--out needs a directory" };
   return {
     ok: true,
-    args: { days, nodes, out: values.out, resume: values.resume ?? false, minCoverage },
+    args: { days, nodes, out: values.out, resume: values.resume ?? false, minCoverage, maxCandidates },
   };
 }

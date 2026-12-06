@@ -9,35 +9,35 @@
   },
   {
    "file": "002.json",
-   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/transactions?account.id=0.0.10928850&transactiontype=CRYPTOUPDATEACCOUNT&result=success&order=desc&limit=1"
-  },
-  {
-   "file": "003.json",
    "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10928850/rewards?limit=100&order=asc&timestamp=gte:1795910400"
   },
   {
+   "file": "003.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10928850?transactions=false&timestamp=lte:1795910400.000000000"
+  },
+  {
    "file": "004.json",
-   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/balances?account.id=0.0.10928850&timestamp=lte:1795910400.000000000"
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10928850?transactions=false&timestamp=lte:1795996800.000000000"
   },
   {
    "file": "005.json",
-   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/balances?account.id=0.0.10928850&timestamp=lte:1795996800.000000000"
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10928850?transactions=false&timestamp=lte:1796083200.000000000"
   },
   {
    "file": "006.json",
-   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/balances?account.id=0.0.10928850&timestamp=lte:1796083200.000000000"
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10928850?transactions=false&timestamp=lte:1796169600.000000000"
   },
   {
    "file": "007.json",
-   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/balances?account.id=0.0.10928850&timestamp=lte:1796169600.000000000"
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10928850?transactions=false&timestamp=lte:1796256000.000000000"
   },
   {
    "file": "008.json",
-   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/balances?account.id=0.0.10928850&timestamp=lte:1796256000.000000000"
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10928850?transactions=false&timestamp=lte:1796342400.000000000"
   },
   {
    "file": "009.json",
-   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/balances?account.id=0.0.10928850&timestamp=lte:1796342400.000000000"
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10928850?transactions=false&timestamp=lte:1796428800.000000000"
   }
  ]
 }

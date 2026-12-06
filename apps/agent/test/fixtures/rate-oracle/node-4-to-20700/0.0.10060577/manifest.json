@@ -1,0 +1,119 @@
+{
+ "recordedAt": "2026-09-04T00:00:00.000Z",
+ "accountId": "0.0.10060577",
+ "days": 240,
+ "files": [
+  {
+   "file": "001.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false"
+  },
+  {
+   "file": "002.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577/rewards?limit=100&order=asc&timestamp=gte:1767744000"
+  },
+  {
+   "file": "003.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1768089600.000000000"
+  },
+  {
+   "file": "004.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1768348800.000000000"
+  },
+  {
+   "file": "005.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1784592000.000000000"
+  },
+  {
+   "file": "006.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1784678400.000000000"
+  },
+  {
+   "file": "007.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1785888000.000000000"
+  },
+  {
+   "file": "008.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1785974400.000000000"
+  },
+  {
+   "file": "009.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1786320000.000000000"
+  },
+  {
+   "file": "010.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1786406400.000000000"
+  },
+  {
+   "file": "011.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1786579200.000000000"
+  },
+  {
+   "file": "012.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1786665600.000000000"
+  },
+  {
+   "file": "013.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1786838400.000000000"
+  },
+  {
+   "file": "014.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1786924800.000000000"
+  },
+  {
+   "file": "015.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1787011200.000000000"
+  },
+  {
+   "file": "016.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1787097600.000000000"
+  },
+  {
+   "file": "017.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1787184000.000000000"
+  },
+  {
+   "file": "018.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1787270400.000000000"
+  },
+  {
+   "file": "019.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1787356800.000000000"
+  },
+  {
+   "file": "020.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1787443200.000000000"
+  },
+  {
+   "file": "021.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1787529600.000000000"
+  },
+  {
+   "file": "022.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1787702400.000000000"
+  },
+  {
+   "file": "023.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1787788800.000000000"
+  },
+  {
+   "file": "024.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1787875200.000000000"
+  },
+  {
+   "file": "025.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1788048000.000000000"
+  },
+  {
+   "file": "026.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1788134400.000000000"
+  },
+  {
+   "file": "027.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1788220800.000000000"
+  },
+  {
+   "file": "028.json",
+   "url": "https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10060577?transactions=false&timestamp=lte:1788307200.000000000"
+  }
+ ]
+}

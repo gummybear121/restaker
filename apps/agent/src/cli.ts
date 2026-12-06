@@ -153,7 +153,7 @@ const USAGE = `restaker-agent <command>
                                              weekly crawl of accounts at or above the minimum, classified against today's
                                              snapshot; prints segment totals and stake per removed node_id. ~1,057 pages
                                              of 100 at ≤10 req/s when --all. Only a whole crawl is stored (DATABASE_URL)
-  backfill-rates [--days N] [--nodes 3,4,5] [--out DIR] [--resume] [--min-coverage 0.8]
+  backfill-rates [--days N] [--nodes 3,4,5] [--out DIR] [--resume] [--min-coverage 0.8] [--max-candidates 5]
                                              D4 (V13 fallback): rebuild each node's daily rate for the last N days
                                              (default 365, every node in the latest archived snapshot) with the rate
                                              oracle. Candidates per node: the newest stored crawl's node-staked,
@@ -1107,6 +1107,7 @@ export async function main(argv: string[]): Promise<number> {
             // pacedFetch already holds every HTTP call (retries included) to ≤10 req/s.
             pauseMs: 0,
             ...(a.nodes ? { nodes: a.nodes } : {}),
+            ...(a.maxCandidates === undefined ? {} : { maxCandidatesPerNode: a.maxCandidates }),
           },
         );
         const s = r.combined.summary;

@@ -40,7 +40,8 @@ import { saltedHolderRef } from "./reconcile.ts";
  * real Mirror and parsers with an injected fetch.
  */
 const FX = join(import.meta.dirname, "../../../../packages/core/test/fixtures/mainnet/pd-20792");
-const RO = join(import.meta.dirname, "../../test/fixtures/rate-oracle/0.0.10928850");
+// Real /balances responses for the holder at 00:00 UTC of 20786 and 20787 (recorded 2026-12-05).
+const BAL = join(import.meta.dirname, "../../test/fixtures/balances");
 const HOLDER = "0.0.10928850";
 const AGENT = "0.0.9000002";
 /** 2026-12-01 03:00 UTC (period 20788): the run assesses November, periods 20758..20787. */
@@ -125,8 +126,8 @@ function mirrorBodies(over: { stakedNode?: number; allowance?: bigint | null } =
   const m = new Map([
     [accountPath(HOLDER), acct],
     [balanceAtPath(HOLDER, 20_785), BALANCE_20785],
-    [balanceAtPath(HOLDER, 20_786), readFileSync(join(RO, "004.json"), "utf8")],
-    [balanceAtPath(HOLDER, 20_787), readFileSync(join(RO, "005.json"), "utf8")],
+    [balanceAtPath(HOLDER, 20_786), readFileSync(join(BAL, `${HOLDER}-20786.json`), "utf8")],
+    [balanceAtPath(HOLDER, 20_787), readFileSync(join(BAL, `${HOLDER}-20787.json`), "utf8")],
   ]);
   const allowance = over.allowance === undefined ? 1_000_000_000_000n : over.allowance;
   m.set(
