@@ -4,6 +4,8 @@ import type { StakeNetwork } from "@restaker/core";
 import { StakeMoveIntentSchema, stakeMoveParamsAt, stakeMoveProblems } from "@restaker/core";
 import type { Mirror } from "@restaker/hedera";
 import { fetchNetworkNodes, prepareStakeMove } from "@restaker/hedera";
+import type { AuthRouteOptions } from "./auth/routes.ts";
+import { registerAuthRoutes } from "./auth/routes.ts";
 import { registerCheckerRoutes } from "./checker.ts";
 
 export interface ApiOptions {
@@ -11,6 +13,8 @@ export interface ApiOptions {
   mirror: Mirror;
   /** Mainnet mirror for the read-only checker and node-health routes; omitted means no such routes. */
   checkMirror?: Mirror;
+  /** Wallet sign-in (Phase 3 B2); omitted means no /v1/auth routes. */
+  auth?: Pick<AuthRouteOptions, "domain" | "sessionSecret" | "loadAccount" | "store">;
   now?: () => Date;
   logger?: FastifyServerOptions["logger"];
 }
@@ -21,6 +25,7 @@ export function buildServer(opts: ApiOptions): FastifyInstance {
 
   app.get("/v1/health", async () => ({ ok: true, network: opts.network }));
   if (opts.checkMirror) registerCheckerRoutes(app, { mirror: opts.checkMirror, now });
+  if (opts.auth) registerAuthRoutes(app, { ...opts.auth, network: opts.network, now });
 
   /**
    * Builds fresh, unsigned stake-move bytes at click time (build plan Section 3.1). Bytes are never

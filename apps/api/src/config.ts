@@ -3,6 +3,7 @@ import type { StakeNetwork } from "@restaker/core";
 import { StakeNetworkSchema } from "@restaker/core";
 import type { MirrorSource } from "@restaker/hedera";
 import { publicMirror } from "@restaker/hedera";
+import { sessionSecretFromEnv } from "./auth/session.ts";
 
 const SourceSchema = z.object({
   name: z.string().min(1),
@@ -21,6 +22,10 @@ const EnvSchema = z.object({
   API_MIRROR_SOURCES: z.string().optional(),
   /** Mainnet mirror sources for the read-only checker, same JSON form. The public mainnet mirror is appended. */
   CHECK_MIRROR_SOURCES: z.string().optional(),
+  /** HMAC key for wallet sign-in sessions (>= 32 bytes). Unset: the /v1/auth routes are off. */
+  API_SESSION_SECRET: z.string().optional(),
+  /** Host name shown in the sign-in challenge text. */
+  API_AUTH_DOMAIN: z.string().default("localhost"),
   API_HOST: z.string().default("127.0.0.1"),
   API_PORT: z.coerce.number().int().min(1).max(65_535).default(3001),
   LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error", "fatal"]).default("info"),
@@ -30,6 +35,8 @@ export interface ApiConfig {
   network: StakeNetwork;
   mirrorSources: MirrorSource[];
   checkMirrorSources: MirrorSource[];
+  /** Present only when API_SESSION_SECRET is set. */
+  auth: { domain: string; sessionSecret: Uint8Array } | undefined;
   host: string;
   port: number;
   logLevel: string;
@@ -54,6 +61,9 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     network: e.RESTAKER_NETWORK,
     mirrorSources: sourcesFor(e.API_MIRROR_SOURCES, e.RESTAKER_NETWORK),
     checkMirrorSources: sourcesFor(e.CHECK_MIRROR_SOURCES, "mainnet"),
+    auth: e.API_SESSION_SECRET
+      ? { domain: e.API_AUTH_DOMAIN, sessionSecret: sessionSecretFromEnv(env) }
+      : undefined,
     host: e.API_HOST,
     port: e.API_PORT,
     logLevel: e.LOG_LEVEL,

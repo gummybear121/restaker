@@ -1,12 +1,23 @@
-import { Mirror } from "@restaker/hedera";
+import { parseMirrorJson } from "@restaker/core";
+import { fetchAccount, Mirror } from "@restaker/hedera";
 import { loadApiConfig } from "./config.ts";
 import { buildServer } from "./server.ts";
 
 const config = loadApiConfig();
+const mirror = new Mirror(config.mirrorSources);
 const app = buildServer({
   network: config.network,
-  mirror: new Mirror(config.mirrorSources),
+  mirror,
   checkMirror: new Mirror(config.checkMirrorSources),
+  ...(config.auth
+    ? {
+        auth: {
+          ...config.auth,
+          // The raw record, `key` included (the core AccountSchema strips it).
+          loadAccount: async (id: string) => parseMirrorJson((await fetchAccount(mirror, id)).file.text),
+        },
+      }
+    : {}),
   logger: { level: config.logLevel },
 });
 await app.listen({ host: config.host, port: config.port });
