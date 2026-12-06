@@ -7,6 +7,7 @@ import {
   periodOf,
   periodStartSeconds,
 } from "@restaker/core";
+import { formatHbar } from "@restaker/core";
 import type { Db } from "@restaker/db";
 import { countPendingLedgerMessages } from "@restaker/db";
 import type { KmsLike, Mirror } from "@restaker/hedera";
@@ -16,6 +17,7 @@ import type { FileArchive } from "../archive/file-archive.ts";
 import { ALERT_OFFSET_S } from "../daemon.ts";
 import { recordAgentBalance, recordOutboxBacklog } from "../telemetry.ts";
 import { loadArchivedSnapshot } from "./report.ts";
+import { runReserveMonitor } from "./reserve-monitor.ts";
 
 /**
  * Observability baseline (build plan Phase 1 task G; `health` job every 10 min in Section 4.5), extended
@@ -336,6 +338,16 @@ export async function runHealth(
         };
       }
       return { status: "alert", detail: `period ${latest - 1}→${latest}: ${describeNodeEvents(events)}` };
+    }),
+    guard("reserve-0.0.800", async () => {
+      if (deps.archive.periods().length === 0) return { status: "skipped", detail: "no archived periods" };
+      const r = runReserveMonitor(deps.archive, { now });
+      if (r.alert) return { status: "alert", detail: r.reasons.join("; ") };
+      const d = (p: typeof r.projections.base) => p.crossingDate ?? p.status;
+      return {
+        status: "ok",
+        detail: `b = ${r.b}, unreserved ${formatHbar(r.unreserved)} HBAR; 85M on ${d(r.projections.base)} (base) / ${d(r.projections.stress)} (stress)`,
+      };
     }),
   ]);
 }

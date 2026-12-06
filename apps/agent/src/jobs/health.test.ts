@@ -85,6 +85,7 @@ describe("runHealth on replayed mainnet period 20792", () => {
       "agent-runway": "skipped",
       "formula-drift": "ok",
       "node-events": "skipped",
+      "reserve-0.0.800": "ok",
     });
   });
 
