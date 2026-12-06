@@ -122,3 +122,19 @@ agent fee-engine                  # dry run; --execute assesses and, on testnet,
 
 Snapshots and rates still come from the mainnet mirror (read-only, free); only what the agent signs goes to
 testnet.
+
+## 6. Run it on GitHub instead of a laptop
+
+`.github/workflows/agent-daily.yml` runs one daemon pass (`agent daemon --once`) at 00:07 UTC and every three hours
+after, on GitHub's servers (free for a public repo). It needs three repository secrets, set from `apps/agent/.env`
+without printing them:
+
+```sh
+for p in AGENT_DATABASE_URL:DATABASE_URL AGENT_OPERATOR_PRIVATE_KEY:AGENT_OPERATOR_PRIVATE_KEY AGENT_LEDGER_PRIVATE_KEY:AGENT_LEDGER_PRIVATE_KEY; do
+  grep "^${p#*:}=" apps/agent/.env | cut -d= -f2- | tr -d '\n' | gh secret set "${p%%:*}" -R gummybear121/restaker
+done
+```
+
+The agent account and topic IDs are public and live in the workflow. The snapshot archive carries between runs in
+the Actions cache. Start a run by hand with `gh workflow run agent-daily.yml`. Do not also run `agent daemon` on a
+laptop against the same database and topic. Testnet only: on mainnet the keys live in KMS.

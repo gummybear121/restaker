@@ -121,8 +121,10 @@ const USAGE = `restaker-agent <command>
 
   snapshot [--period N] [--wait-until ISO]   archive one period's snapshot (default: today UTC)
   verify                                     re-hash every archived period and list gaps
-  daemon                                     capture today if missing, then every day at 00:00:20 UTC, and run the
-                                             Section 4.5 schedule (reconcile hourly, proposals, payouts, fees, reserve)
+  daemon [--once]                            capture today if missing, then every day at 00:00:20 UTC, and run the
+                                             Section 4.5 schedule (reconcile hourly, proposals, payouts, fees, reserve).
+                                             --once: one pass (capture today if missing, every job due so far today),
+                                             then exit; for a scheduler such as GitHub Actions
   check <0.0.x>                              read-only check of one account against today's snapshot
   report                                     R self-check, golden node rates and V10 over the archive
   ramp [--source NAME] [--path P] [--first-index N] [--steps 10,20,30,40,50] [--step-seconds 10] [--out FILE]
@@ -1415,8 +1417,10 @@ export async function main(argv: string[]): Promise<number> {
       }
     }
     case "daemon": {
+      const { values: daemonFlags } = parseArgs({ args: rest, options: { once: { type: "boolean" } } });
+      const once = daemonFlags.once === true;
       log.info(
-        { archive: config.archiveDir, sources: config.mirrorSources.map((s) => s.name) },
+        { archive: config.archiveDir, sources: config.mirrorSources.map((s) => s.name), once },
         "daemon start",
       );
       // The pool stays open for the daemon's lifetime; it is optional until the database is deployed.
@@ -1437,6 +1441,7 @@ export async function main(argv: string[]): Promise<number> {
             jobs: daemonJobs(config, log, archive, mirror, conn?.db, keeper),
           },
           log,
+          once ? { maxDays: 0 } : {},
         );
       } finally {
         keeper?.close();

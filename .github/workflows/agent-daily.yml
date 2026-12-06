@@ -1,0 +1,57 @@
+name: agent (testnet)
+
+# Runs the agent on GitHub's servers instead of a laptop (docs/ops/testnet-without-aws.md): each run is
+# one daemon pass (`daemon --once`): capture today's snapshot if missing, copy it to Postgres, publish
+# and confirm ledger messages, then every job already due today. Jobs are idempotent per slot, so
+# re-running a pass is safe. Testnet only: the plain keys below are refused on mainnet, which uses KMS.
+on:
+  schedule:
+    # 00:07 UTC captures the day's snapshot (published 00:00:20); later runs pick up the jobs that fall
+    # due during the day and confirm the ledger messages the previous run sent.
+    - cron: "7 0,3,6,9,12,15,18,21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-testnet
+  cancel-in-progress: false
+
+jobs:
+  pass:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      LEDGER_NETWORK: testnet
+      # Public on chain: the agent account and its ledger topic.
+      AGENT_ACCOUNT_ID: "0.0.11764631"
+      LEDGER_TOPIC_ID: "0.0.11765150"
+      DATABASE_URL: ${{ secrets.AGENT_DATABASE_URL }}
+      AGENT_OPERATOR_PRIVATE_KEY: ${{ secrets.AGENT_OPERATOR_PRIVATE_KEY }}
+      AGENT_LEDGER_PRIVATE_KEY: ${{ secrets.AGENT_LEDGER_PRIVATE_KEY }}
+      DAEMON_HEALTH: "1"
+      LOG_LEVEL: info
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter "@restaker/agent..."
+      # The snapshot archive (about 250 KB a day) carries from run to run in the Actions cache; the
+      # database and the ledger topic hold the durable copy.
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/archive
+          key: agent-archive-${{ github.run_id }}
+          restore-keys: agent-archive-
+      - name: daemon --once
+        working-directory: apps/agent
+        run: pnpm exec tsx src/cli.ts daemon --once
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: data/archive
+          key: agent-archive-${{ github.run_id }}
