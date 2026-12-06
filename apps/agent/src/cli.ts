@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { capitalLedgerMessage, encodeLedgerMessage, periodOf } from "@restaker/core";
+import type { Db } from "@restaker/db";
 import { createDb, enqueueLedgerMessage } from "@restaker/db";
 import {
   awsKms,
@@ -25,7 +26,7 @@ import { runAccountCrawl } from "./jobs/crawl-accounts.ts";
 import { importArchive } from "./jobs/db-import.ts";
 import { runHealth } from "./jobs/health.ts";
 import { queueHcsCost } from "./jobs/ledger-costs.ts";
-import { dbOutbox, runLedgerWriter } from "./jobs/ledger-writer.ts";
+import { dbOutbox, runLedgerWriter, type LedgerWriterReport } from "./jobs/ledger-writer.ts";
 import { buildReport, formatReport } from "./jobs/report.ts";
 import { runSnapshotJob } from "./jobs/snapshot.ts";
 import { createLogger, type Logger } from "./log.ts";
@@ -62,6 +63,40 @@ const USAGE = `restaker-agent <command>
                                              V11 on testnet: KMS signatures accepted by Hedera, with the negative control.
                                              Needs AWS credentials, TESTNET_FUNDER_ID and TESTNET_FUNDER_KEY (DER, testnet only)
 `;
+
+/**
+ * The HCS ledger writer for the configured network, or undefined until the agent account, ledger
+ * topic and KMS ledger key all exist. Each pass confirms submitted messages, then signs (KMS) and
+ * sends pending ones.
+ */
+function ledgerWriterFor(
+  config: ReturnType<typeof loadConfig>,
+  log: Logger,
+  db: Db,
+): { pass: () => Promise<LedgerWriterReport>; close: () => void } | undefined {
+  const { agentAccountId, ledger } = config;
+  const { topicId, kmsKeyId } = ledger;
+  if (!agentAccountId || !topicId || !kmsKeyId) return undefined;
+  const mirror =
+    ledger.network === "mainnet"
+      ? buildMirror(log, config.mirrorSources)
+      : new Mirror([publicMirror("testnet")]);
+  const sender = sdkSender(ledger.network);
+  const kms = awsKms(ledger.awsRegion);
+  return {
+    pass: async () =>
+      runLedgerWriter({
+        outbox: dbOutbox(db),
+        topicId,
+        payer: agentAccountId,
+        submitNodeAccountId: LEDGER_SUBMIT_NODE,
+        signer: await kmsSigner(kms, kmsKeyId),
+        send: (bytes) => sender.send(bytes),
+        confirm: (tx, payload) => confirmLedgerMessage(mirror, tx, topicId, payload),
+      }),
+    close: () => sender.close(),
+  };
+}
 
 function buildMirror(log: Logger, sources: ReturnType<typeof loadConfig>["mirrorSources"]): Mirror {
   return new Mirror(sources, {
@@ -132,30 +167,18 @@ export async function main(argv: string[]): Promise<number> {
         );
         return 64;
       }
-      const topicId = ledger.topicId;
-      const mirror =
-        ledger.network === "mainnet"
-          ? buildMirror(log, config.mirrorSources)
-          : new Mirror([publicMirror("testnet")]);
       const conn = createDb(databaseUrl);
-      const sender = sdkSender(ledger.network);
+      const writer = ledgerWriterFor(config, log, conn.db);
       try {
-        const report = await runLedgerWriter({
-          outbox: dbOutbox(conn.db),
-          topicId,
-          payer: agentAccountId,
-          submitNodeAccountId: LEDGER_SUBMIT_NODE,
-          signer: await kmsSigner(awsKms(ledger.awsRegion), ledger.kmsKeyId),
-          send: (bytes) => sender.send(bytes),
-          confirm: (tx, payload) => confirmLedgerMessage(mirror, tx, topicId, payload),
-        });
+        const report = await writer?.pass();
+        if (!report) return 64;
         log[report.problems.length > 0 ? "error" : "info"](
-          { ...report, network: ledger.network, topicId },
+          { ...report, network: ledger.network, topicId: ledger.topicId },
           "ledger writer pass",
         );
         return report.problems.length > 0 ? 1 : 0;
       } finally {
-        sender.close();
+        writer?.close();
         await conn.close();
       }
     }
@@ -440,8 +463,15 @@ export async function main(argv: string[]): Promise<number> {
       );
       // The pool stays open for the daemon's lifetime; it is optional until the database is deployed.
       const conn = config.databaseUrl ? createDb(config.databaseUrl) : undefined;
+      const writer = conn ? ledgerWriterFor(config, log, conn.db) : undefined;
+      log.info({ ledger: writer ? config.ledger.topicId : "off" }, "ledger publishing");
       await runDaemon(
-        { mirror: buildMirror(log, config.mirrorSources), archive, ...(conn ? { db: conn.db } : {}) },
+        {
+          mirror: buildMirror(log, config.mirrorSources),
+          archive,
+          ...(conn ? { db: conn.db } : {}),
+          ...(writer ? { ledgerPass: writer.pass } : {}),
+        },
         log,
       );
       return 0;

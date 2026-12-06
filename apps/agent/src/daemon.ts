@@ -2,6 +2,7 @@ import { periodOf, periodStartSeconds } from "@restaker/core";
 import type { Db } from "@restaker/db";
 import { defaultSleep, PeriodNotDetectedError } from "@restaker/hedera";
 import { importPeriod } from "./jobs/db-import.ts";
+import { queueHcsCost } from "./jobs/ledger-costs.ts";
 import type { Logger } from "./log.ts";
 import type { SnapshotJobDeps, SnapshotSummary } from "./jobs/snapshot.ts";
 import { PeriodNotOpenError, runSnapshotJob } from "./jobs/snapshot.ts";
@@ -101,6 +102,45 @@ export async function takeReserve(
 export interface DaemonDeps extends SnapshotJobDeps {
   /** When set, each captured period is copied into Postgres and its ledger message queued. */
   db?: Db;
+  /**
+   * One ledger-writer pass (confirm submitted, then sign and send pending). Set only when the agent
+   * account, ledger topic and KMS key exist; the daemon then publishes after every capture.
+   */
+  ledgerPass?: () => Promise<{ problems: unknown[] }>;
+}
+
+/** Wait between the pass that sends and the pass that confirms, so the mirror has the message. */
+export const LEDGER_CONFIRM_DELAY_MS = 60_000;
+
+/**
+ * After a capture: queue yesterday's `cost:hcs` batch, then send the outbox and confirm it a minute
+ * later. Never throws: the ledger is published from the outbox and a missed pass is caught up on the
+ * next day (or by `agent ledger-write`).
+ */
+export async function publishLedger(
+  deps: DaemonDeps,
+  log: Logger,
+  period: number,
+  sleep: (ms: number) => Promise<void>,
+): Promise<void> {
+  if (deps.db) {
+    try {
+      const r = await queueHcsCost(deps.db, period - 1, new Date(periodStartSeconds(period) * 1000));
+      log[r.result === "conflict" ? "error" : "info"](r, "hcs cost batch");
+    } catch (err) {
+      log.error({ period: period - 1, err: String(err) }, "hcs cost batch failed");
+    }
+  }
+  if (!deps.ledgerPass) return;
+  for (const pass of ["send", "confirm"] as const) {
+    if (pass === "confirm") await sleep(LEDGER_CONFIRM_DELAY_MS);
+    try {
+      const r = await deps.ledgerPass();
+      log[r.problems.length > 0 ? "error" : "info"]({ period, pass, ...r }, "ledger writer pass");
+    } catch (err) {
+      log.error({ period, pass, err: String(err) }, "ledger writer pass failed");
+    }
+  }
 }
 
 /** Copies a captured period into Postgres. Never throws: the file archive stays the source of truth. */
@@ -132,6 +172,7 @@ export async function runDaemon(deps: DaemonDeps, log: Logger, opts: DaemonOptio
     opts.onSnapshot?.(summary);
   }
   await syncPeriodToDb(deps, log, today);
+  await publishLedger(deps, log, today, sleep);
   await takeReserve(deps, log, today, opts);
 
   for (let day = 0; opts.maxDays === undefined || day < opts.maxDays; day++) {
@@ -143,6 +184,7 @@ export async function runDaemon(deps: DaemonDeps, log: Logger, opts: DaemonOptio
     log.info({ summary }, "snapshot archived");
     opts.onSnapshot?.(summary);
     await syncPeriodToDb(deps, log, period);
+    await publishLedger(deps, log, period, sleep);
     await takeReserve(deps, log, period, opts);
   }
 }

@@ -10,7 +10,7 @@ import {
   type ReplayServer,
 } from "../../../packages/hedera/test/replay-server.ts";
 import { FileArchive } from "./archive/file-archive.ts";
-import { captureDay, nextDailyRun, runDaemon } from "./daemon.ts";
+import { captureDay, LEDGER_CONFIRM_DELAY_MS, nextDailyRun, runDaemon } from "./daemon.ts";
 import { createLogger } from "./log.ts";
 
 describe("nextDailyRun", () => {
@@ -109,6 +109,44 @@ describe("runDaemon", () => {
     } finally {
       await conn.close();
     }
+  });
+
+  it("publishes the ledger after a capture: a send pass, a minute's wait, then a confirm pass", async () => {
+    const events: string[] = [];
+    const d = {
+      ...deps(),
+      ledgerPass: async () => {
+        events.push("pass");
+        return { problems: [] };
+      },
+    };
+    await runDaemon(d, log, {
+      now: () => new Date("2026-12-05T14:30:00Z"),
+      sleep: async (ms) => {
+        events.push(`sleep ${ms}`);
+      },
+      maxDays: 0,
+    });
+    expect(events.slice(0, 3)).toEqual(["pass", `sleep ${LEDGER_CONFIRM_DELAY_MS}`, "pass"]);
+  });
+
+  it("keeps running when a ledger pass throws or reports problems", async () => {
+    let calls = 0;
+    const d = {
+      ...deps(),
+      ledgerPass: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("KMS AccessDeniedException");
+        return { problems: [{ msgId: "snapshot:20792", reason: "mismatch" }] };
+      },
+    };
+    await runDaemon(d, log, {
+      now: () => new Date("2026-12-05T14:30:00Z"),
+      sleep: async () => undefined,
+      maxDays: 0,
+    });
+    expect(calls).toBe(2);
+    expect(d.archive.periods()).toEqual([20792]);
   });
 });
 
