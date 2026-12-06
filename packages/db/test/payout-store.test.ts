@@ -11,7 +11,7 @@ import {
   recordPayoutTrigger,
   unconfirmedPayoutTriggers,
 } from "../src/payout-store.ts";
-import { clients, costs, payoutTriggers } from "../src/schema.ts";
+import { clients, costs, ledgerOutbox, payoutTriggers } from "../src/schema.ts";
 import { createDb } from "../src/store.ts";
 
 const ownerUrl = process.env["TEST_MIGRATION_DATABASE_URL"];
@@ -36,6 +36,7 @@ describe.skipIf(!ownerUrl || !appUrl)("payout store (live database)", () => {
   const clean = async () => {
     await conn.db.delete(payoutTriggers).where(like(payoutTriggers.accountId, `${ACC}%`));
     await conn.db.delete(costs).where(like(costs.id, `hedera_fee:${AGENT}-%`));
+    await conn.db.delete(ledgerOutbox).where(like(ledgerOutbox.msgId, `payout_trigger:${AGENT}-%`));
     await conn.db.delete(clients).where(like(clients.accountId, `${ACC}%`));
   };
   const cost = async (txId: string) =>
@@ -43,6 +44,16 @@ describe.skipIf(!ownerUrl || !appUrl)("payout store (live database)", () => {
       .select({ kind: costs.kind, amount: costs.amount, currency: costs.currency, pd: costs.pd })
       .from(costs)
       .where(eq(costs.txId, txId));
+  const queued = async (txId: string) =>
+    conn.db
+      .select({ payload: ledgerOutbox.payload, state: ledgerOutbox.state })
+      .from(ledgerOutbox)
+      .where(eq(ledgerOutbox.msgId, `payout_trigger:${txId}`));
+  /** The outbox treats payloads as opaque; core builds the real one (see the keeper's tests). */
+  const ledger = (txId: string, variant = "") => ({
+    msgId: `payout_trigger:${txId}`,
+    payload: JSON.stringify({ t: "payout_trigger", tx: txId, variant }),
+  });
   const mine = async () =>
     (await unconfirmedPayoutTriggers(conn.db, 10_000)).filter((r) => r.accountId.startsWith(ACC));
 
@@ -82,19 +93,75 @@ describe.skipIf(!ownerUrl || !appUrl)("payout store (live database)", () => {
     expect(results.filter((r) => r === "already-triggered")).toHaveLength(3);
   });
 
-  it("confirms once: sets reward_paid and records the fee as a hedera_fee cost", async () => {
+  it("confirms once: sets reward_paid, records the fee and queues payout_trigger in one transaction", async () => {
     const a = `${ACC}4`;
     const txId = at(43_300);
     await recordPayoutTrigger(conn.db, { accountId: a, txId, reason: "stale_365" });
     expect((await mine()).some((r) => r.txId === txId)).toBe(true);
     const big = 9_007_199_254_740_993n; // 2^53 + 1: must survive the NUMERIC round trip
-    expect(await markPayoutTriggerConfirmed(conn.db, txId, big, { amount: 224_131n, pd: PD })).toBe(true);
-    expect(await markPayoutTriggerConfirmed(conn.db, txId, 1n, { amount: 1n, pd: PD })).toBe(false);
+    const msg = ledger(txId);
+    expect(await markPayoutTriggerConfirmed(conn.db, txId, big, { amount: 224_131n, pd: PD }, msg)).toBe(
+      "confirmed",
+    );
+    // A re-confirm writes nothing new, whatever it carries.
+    expect(
+      await markPayoutTriggerConfirmed(conn.db, txId, 1n, { amount: 1n, pd: PD }, ledger(txId, "changed")),
+    ).toBe("unchanged");
     expect((await mine()).some((r) => r.txId === txId)).toBe(false);
     const [row] = await conn.db.select().from(payoutTriggers).where(eq(payoutTriggers.txId, txId));
     expect(row?.rewardPaid).toBe(big);
     expect(await cost(txId)).toEqual([{ kind: "hedera_fee", amount: 224_131n, currency: "tinybar", pd: PD }]);
+    expect(await queued(txId)).toEqual([{ payload: msg.payload, state: "pending" }]);
     expect(await dropPayoutTrigger(conn.db, txId)).toBe(false); // confirmed rows stay
+  });
+
+  it("an outbox conflict rolls the confirmation back; the same payload already queued is accepted", async () => {
+    const a = `${ACC}11`;
+    const [t1, t2] = [at(44_000), at(44_100)];
+    await recordPayoutTrigger(conn.db, { accountId: a, txId: t1, reason: "stale_365" });
+    await conn.db.insert(ledgerOutbox).values({ msgId: `payout_trigger:${t1}`, payload: "other" });
+    expect(await markPayoutTriggerConfirmed(conn.db, t1, 5n, { amount: 9n, pd: PD }, ledger(t1))).toBe(
+      "ledger-conflict",
+    );
+    const [row] = await conn.db.select().from(payoutTriggers).where(eq(payoutTriggers.txId, t1));
+    expect(row?.rewardPaid).toBeNull();
+    expect(await cost(t1)).toEqual([]);
+    expect(await queued(t1)).toEqual([{ payload: "other", state: "pending" }]);
+
+    await conn.db.delete(payoutTriggers).where(eq(payoutTriggers.txId, t1)); // free the day for t2
+    expect(await recordPayoutTrigger(conn.db, { accountId: a, txId: t2, reason: "stale_365" })).toBe(
+      "recorded",
+    );
+    await conn.db.insert(ledgerOutbox).values({ msgId: `payout_trigger:${t2}`, payload: ledger(t2).payload });
+    expect(await markPayoutTriggerConfirmed(conn.db, t2, 5n, { amount: 9n, pd: PD }, ledger(t2))).toBe(
+      "confirmed",
+    );
+    expect(await cost(t2)).toEqual([{ kind: "hedera_fee", amount: 9n, currency: "tinybar", pd: PD }]);
+  });
+
+  it("refuses a ledger message that is not the trigger's own", async () => {
+    await expect(
+      markPayoutTriggerConfirmed(conn.db, at(44_200), 1n, { amount: 1n, pd: PD }, ledger(at(44_300))),
+    ).rejects.toThrow(/not the payout_trigger/);
+  });
+
+  it("lists unconfirmed triggers with the holder's opt_hash_in_ledger (true without a client row)", async () => {
+    await conn.db.insert(clients).values([
+      { accountId: `${ACC}12`, walletKind: "hashpack", status: "onboarding", optHashInLedger: false },
+      { accountId: `${ACC}13`, walletKind: "hashpack", status: "onboarding", optHashInLedger: true },
+    ]);
+    const rows = [`${ACC}12`, `${ACC}13`, `${ACC}14`].map((accountId, i) => ({
+      accountId,
+      txId: at(45_000 + i),
+      reason: "pre_assessment" as const,
+    }));
+    for (const r of rows) expect(await recordPayoutTrigger(conn.db, r)).toBe("recorded");
+    const listed = (await mine()).filter((r) => rows.some((x) => x.txId === r.txId));
+    expect(listed).toEqual([
+      { ...rows[0], optHashInLedger: false },
+      { ...rows[1], optHashInLedger: true },
+      { ...rows[2], optHashInLedger: true },
+    ]);
   });
 
   it("a failed trigger frees the day and still records its fee", async () => {

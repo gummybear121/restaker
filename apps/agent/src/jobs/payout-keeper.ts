@@ -9,12 +9,23 @@ import type {
 } from "@restaker/core";
 import {
   DEFAULT_STAKING_CONFIG,
+  encodeLedgerMessage,
   mirrorTimestampSeconds,
+  payoutTriggerLedgerMessage,
   periodOf,
   periodStartSeconds,
   planPayoutTriggers,
 } from "@restaker/core";
-import type { Db, KeeperClientRow, PayoutTriggerRow, RecordTriggerResult, TriggerFee } from "@restaker/db";
+import type {
+  ConfirmTriggerResult,
+  Db,
+  KeeperClientRow,
+  PayoutTriggerRow,
+  RecordTriggerResult,
+  TriggerFee,
+  TriggerLedgerMessage,
+  UnconfirmedTriggerRow,
+} from "@restaker/db";
 import {
   dropPayoutTrigger,
   markPayoutTriggerConfirmed,
@@ -36,6 +47,7 @@ import {
   PAYOUT_TRIGGER_VALID_DURATION_S,
   payoutTriggerTransfers,
 } from "@restaker/hedera";
+import { accountIdHolderRef, type HolderRef } from "./reconcile.ts";
 
 /**
  * Payout keeper (build plan Phase 2 task E; jobs `payout-keeper` daily 12:00 and
@@ -45,14 +57,28 @@ import {
  * Exactly-once per account and day, as the ledger writer does it: the trigger's transaction ID is
  * recorded before its bytes are sent; a trigger the mirror never shows after its valid window is
  * dropped (so the account can be triggered again); the mirror record sets reward_paid and its charged
- * fee becomes a `hedera_fee` cost. A failed or mismatched record is reported for a person.
+ * fee becomes a `hedera_fee` cost, and the `payout_trigger` ledger message (Section 4.3) is queued in
+ * the same database transaction. A failed or mismatched record is reported for a person.
+ *
+ * A confirmation whose holder the ledger cannot name (opted into a salted hash and no salt) is left
+ * unconfirmed rather than confirmed without its message: the invariant stays "reward_paid is set iff
+ * payout_trigger is queued", and the next run after LEDGER_HOLDER_SALT is set confirms and publishes it
+ * from the mirror record with nothing to backfill. Until then reward_paid and the fee cost wait too
+ * (the cost keeps its consensus period, so the books are late but not wrong); it is reported as
+ * `unpublished` every run.
  */
 export interface PayoutTriggerStore {
   clients(): Promise<KeeperClientRow[]>;
   triggeredInPeriod(pd: Period): Promise<ReadonlySet<string>>;
-  unconfirmed(limit: number): Promise<PayoutTriggerRow[]>;
+  unconfirmed(limit: number): Promise<UnconfirmedTriggerRow[]>;
   record(row: PayoutTriggerRow): Promise<RecordTriggerResult>;
-  markConfirmed(txId: string, rewardPaid: bigint, fee: TriggerFee): Promise<boolean>;
+  /** Sets reward_paid, books the fee and queues the ledger message atomically. */
+  markConfirmed(
+    txId: string,
+    rewardPaid: bigint,
+    fee: TriggerFee,
+    ledger: TriggerLedgerMessage,
+  ): Promise<ConfirmTriggerResult>;
   markFailed(txId: string, fee: TriggerFee): Promise<boolean>;
   drop(txId: string): Promise<boolean>;
 }
@@ -63,7 +89,7 @@ export function dbPayoutTriggerStore(db: Db): PayoutTriggerStore {
     triggeredInPeriod: (pd) => payoutTriggeredAccounts(db, pd),
     unconfirmed: (limit) => unconfirmedPayoutTriggers(db, limit),
     record: (row) => recordPayoutTrigger(db, row),
-    markConfirmed: (txId, paid, fee) => markPayoutTriggerConfirmed(db, txId, paid, fee),
+    markConfirmed: (txId, paid, fee, ledger) => markPayoutTriggerConfirmed(db, txId, paid, fee, ledger),
     markFailed: (txId, fee) => markPayoutTriggerFailed(db, txId, fee),
     drop: (txId) => dropPayoutTrigger(db, txId),
   };
@@ -85,6 +111,11 @@ export interface PayoutKeeperDeps {
   send: (bytes: Uint8Array) => Promise<void>;
   /** Mirror check, normally confirmPayoutTrigger bound to the mirror. */
   confirm: (txId: string, account: string) => Promise<PayoutTriggerConfirmation>;
+  /**
+   * How the `payout_trigger` message names the holder (saltedHolderRef with LEDGER_HOLDER_SALT).
+   * Default accountIdHolderRef: account IDs only, so a holder who opted into a hash stays unpublished.
+   */
+  holderRef?: HolderRef;
   /**
    * Last period the next fee assessment of a paid client covers (fee_assessments.pd_to). Default: the
    * last day of the previous calendar month (monthly assessment, Section 4.5).
@@ -112,7 +143,18 @@ export interface PayoutKeeperReport {
   method: PayoutTriggerMethod;
   preAssessment: boolean;
   /** Earlier (or, with confirmAfterMs, this run's) triggers the mirror confirmed. */
-  confirmed: { accountId: string; txId: string; rewardPaid: bigint; chargedFee: bigint }[];
+  confirmed: {
+    accountId: string;
+    txId: string;
+    rewardPaid: bigint;
+    chargedFee: bigint;
+    ledgerMsgId: string;
+  }[];
+  /**
+   * Confirmed on the mirror but left unconfirmed here: the ledger could not name the holder (opted into
+   * a salted hash without LEDGER_HOLDER_SALT). Confirmed and published by the first run that can.
+   */
+  unpublished: { accountId: string; txId: string; detail: string }[];
   /** Reached consensus but failed: the fee is recorded, the account may be triggered again. */
   failed: { accountId: string; txId: string; result: string; chargedFee: bigint }[];
   /** Not on the mirror yet, still inside the valid window (+ grace). */
@@ -138,6 +180,8 @@ const START_SKEW_MS = 5_000;
 const CONFIRM_LIMIT = 500;
 
 const validStartSeconds = (txId: string): number => Number(txId.split("-")[1]);
+/** A mirror consensus timestamp as the message's `ts` (whole seconds, so a re-run encodes the same). */
+const at = (consensusTimestamp: string): Date => new Date(mirrorTimestampSeconds(consensusTimestamp) * 1000);
 
 /** First period of the calendar month containing `period`. */
 function monthStart(period: Period): Period {
@@ -160,6 +204,7 @@ async function confirmPass(
   now: Date,
   only?: ReadonlySet<string>,
 ): Promise<void> {
+  const holderRef = deps.holderRef ?? accountIdHolderRef;
   const rows = (await deps.store.unconfirmed(CONFIRM_LIMIT)).filter((r) => !only || only.has(r.txId));
   for (const row of rows) {
     let c: PayoutTriggerConfirmation;
@@ -186,13 +231,55 @@ async function confirmPass(
             result: c.result,
             chargedFee: c.chargedFee,
           });
-      } else if (await deps.store.markConfirmed(row.txId, c.rewardPaid, fee)) {
-        report.confirmed.push({
-          accountId: row.accountId,
-          txId: row.txId,
-          rewardPaid: c.rewardPaid,
-          chargedFee: c.chargedFee,
-        });
+      } else {
+        // The trigger's payer is the agent (buildSignedPayoutTrigger, payer = deps.payer), not the
+        // holder, so publishing `tx` does not re-identify a holder published as a salted hash (unlike a
+        // move, whose payer is the holder: move_executed drops `tx` then). Checked, not assumed: a
+        // trigger ID that does not start with the agent's account is not published.
+        if (!row.txId.startsWith(`${deps.payer}-`)) {
+          report.problems.push({
+            accountId: row.accountId,
+            txId: row.txId,
+            detail: `not published: the trigger's payer is not the agent ${deps.payer}`,
+          });
+          continue;
+        }
+        let ledger: TriggerLedgerMessage;
+        try {
+          const holder = await holderRef(row.accountId, row.optHashInLedger);
+          // row.reason is the payout_reason column; it must stay assignable to the message's enum.
+          const msg = payoutTriggerLedgerMessage(
+            holder,
+            row.txId,
+            row.reason,
+            fee.pd,
+            at(c.consensusTimestamp),
+          );
+          ledger = { msgId: msg.id, payload: encodeLedgerMessage(msg) };
+        } catch (err) {
+          report.unpublished.push({
+            accountId: row.accountId,
+            txId: row.txId,
+            detail: `ledger: ${String(err)}`,
+          });
+          continue;
+        }
+        const result = await deps.store.markConfirmed(row.txId, c.rewardPaid, fee, ledger);
+        if (result === "confirmed") {
+          report.confirmed.push({
+            accountId: row.accountId,
+            txId: row.txId,
+            rewardPaid: c.rewardPaid,
+            chargedFee: c.chargedFee,
+            ledgerMsgId: ledger.msgId,
+          });
+        } else if (result === "ledger-conflict") {
+          report.problems.push({
+            accountId: row.accountId,
+            txId: row.txId,
+            detail: `ledger conflict: the outbox holds another ${ledger.msgId}; nothing was confirmed`,
+          });
+        }
       }
     }
   }
@@ -238,6 +325,7 @@ export async function runPayoutKeeper(
     method,
     preAssessment: opts.preAssessment ?? isFirstOfMonth(period),
     confirmed: [],
+    unpublished: [],
     failed: [],
     waiting: [],
     dropped: [],
