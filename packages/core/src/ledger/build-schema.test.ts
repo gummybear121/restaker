@@ -230,6 +230,22 @@ describe("fees and corrections", () => {
     );
   });
 
+  it("fee_assessed may name the snapshot periods its basis covers; older messages decode unchanged", () => {
+    const ranged = feeAssessedLedgerMessage(HASHED, assessment, [SNAP], 20823, AT, 1500n, {
+      from: 20793,
+      to: 20823,
+    });
+    expect(ranged).toMatchObject({ basisFrom: 20793, basisTo: 20823 });
+    roundTrip(ranged);
+    const plain = feeAssessedLedgerMessage(HASHED, assessment, [SNAP], 20823, AT);
+    expect("basisFrom" in plain || "basisTo" in plain).toBe(false);
+    const line = encodeLedgerMessage(plain);
+    expect(encodeLedgerMessage(decodeLedgerMessage(line))).toBe(line);
+    expect(() =>
+      feeAssessedLedgerMessage(HASHED, assessment, [SNAP], 20823, AT, 1500n, { from: 20824, to: 20823 }),
+    ).toThrow(RangeError);
+  });
+
   it("builds a correction with and without a refund amount; old corrections decode unchanged", () => {
     const withRefund = correctionLedgerMessage(`fee_collected:${TX}`, "wrong basis", TX, 20830, AT, 1_000n);
     expect(withRefund).toMatchObject({ id: `correction:${TX}`, amt: "1000" });

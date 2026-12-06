@@ -368,9 +368,13 @@ export function feeAssessedLedgerMessage(
   pd: number,
   at: Date,
   feeBps: bigint = DEFAULT_FEE_TERMS.feeBps,
+  basisRange?: { from: number; to: number },
 ): Msg<"fee_assessed"> {
   if (assessment.fee < 0n) throw new RangeError(`fee must not be negative: ${assessment.fee}`);
   if (basis.length > 10) throw new RangeError(`at most 10 basis hashes fit; got ${basis.length}`);
+  if (basisRange && !(Number.isInteger(basisRange.from) && basisRange.from <= basisRange.to)) {
+    throw new RangeError(`bad basis range ${basisRange.from}..${basisRange.to}`);
+  }
   return {
     ...head(feeAssessmentId(holder, pd), pd, at),
     t: "fee_assessed",
@@ -382,6 +386,7 @@ export function feeAssessedLedgerMessage(
     rate: feeRateString(feeBps),
     fee: assessment.fee.toString(),
     basis: [...basis],
+    ...(basisRange ? { basisFrom: basisRange.from, basisTo: basisRange.to } : {}),
   };
 }
 

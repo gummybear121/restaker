@@ -100,6 +100,9 @@ export const LedgerMessageSchema = z.discriminatedUnion("t", [
     rate: z.string(),
     fee: amount,
     basis: z.array(sha256).max(10),
+    /** Periods of the snapshots the basis covers (inclusive). Optional: absent on older messages. */
+    basisFrom: z.number().int().optional(),
+    basisTo: z.number().int().optional(),
   }),
   z.object({ ...common, t: z.literal("fee_collected"), c: holder, fee: amount, tx: txId, asm: z.string() }),
   z.object({
