@@ -15,3 +15,4 @@ export * from "./kms/v11.ts";
 export * from "./tx/send.ts";
 export * from "./ledger-topic.ts";
 export * from "./kms/bootstrap.ts";
+export * from "./network-config.ts";
