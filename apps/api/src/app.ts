@@ -4,6 +4,7 @@ import { fetchAccount, Mirror } from "@restaker/hedera";
 import { SnapshotCache } from "./checker.ts";
 import { createDbDashboardStore } from "./dashboard/db-store.ts";
 import { createDbSegmentStore } from "./segments/db-store.ts";
+import { createPublishedSegmentStore } from "./segments/published-store.ts";
 import type { ApiConfig } from "./config.ts";
 import { buildServer } from "./server.ts";
 
@@ -42,7 +43,8 @@ export function createApi(config: ApiConfig) {
     },
     checkCacheTtlMs: config.hardening.checkCacheTtlMs,
     ...(conn ? { dashboard: { store: createDbDashboardStore(conn.db) } } : {}),
-    ...(conn ? { segments: { store: createDbSegmentStore(conn.db) } } : {}),
+    // Without a database, the last published crawl (dated by its scannedAt).
+    segments: { store: conn ? createDbSegmentStore(conn.db) : createPublishedSegmentStore() },
     ...(conn
       ? {
           proposals: {
