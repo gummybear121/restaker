@@ -9,6 +9,8 @@ import { registerAuthRoutes } from "./auth/routes.ts";
 import { registerCheckerRoutes } from "./checker.ts";
 import type { ProposalRouteOptions } from "./proposals/routes.ts";
 import { registerProposalRoutes } from "./proposals/routes.ts";
+import type { DashboardRouteOptions } from "./dashboard/routes.ts";
+import { registerDashboardRoutes, sessionVerifier } from "./dashboard/routes.ts";
 import type { HardeningOptions, ServerLimits } from "./hardening/index.ts";
 import { registerHardening, serverLimits } from "./hardening/index.ts";
 
@@ -19,6 +21,8 @@ export interface ApiOptions {
   checkMirror?: Mirror;
   /** Wallet sign-in (Phase 3 B2); omitted means no /v1/auth routes. */
   auth?: Pick<AuthRouteOptions, "domain" | "sessionSecret" | "loadAccount" | "store">;
+  /** Holder dashboard (Phase 3 D); needs `auth` for the session secret. Omitted: no /v1/me routes. */
+  dashboard?: Pick<DashboardRouteOptions, "store">;
   /** Move preparation for stored proposals (Phase 2 C1); omitted means no /v1/proposals routes. */
   proposals?: Pick<ProposalRouteOptions, "proposals" | "committedMoves" | "latestSnapshot">;
   /** Rate limits and security headers; on by default, `false` turns both off (tests only). */
@@ -58,6 +62,13 @@ export function buildServer(opts: ApiOptions): FastifyInstance {
     });
   }
   if (opts.auth) registerAuthRoutes(app, { ...opts.auth, network: opts.network, now });
+  if (opts.dashboard && opts.auth) {
+    registerDashboardRoutes(app, {
+      store: opts.dashboard.store,
+      verifySession: sessionVerifier(opts.auth.sessionSecret),
+      now,
+    });
+  }
   if (opts.proposals) {
     registerProposalRoutes(app, { ...opts.proposals, network: opts.network, mirror: opts.mirror, now });
   }

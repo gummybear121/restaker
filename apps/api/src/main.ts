@@ -2,6 +2,7 @@ import { parseMirrorJson } from "@restaker/core";
 import { createDb, dbProposalSource } from "@restaker/db";
 import { fetchAccount, Mirror } from "@restaker/hedera";
 import { SnapshotCache } from "./checker.ts";
+import { createDbDashboardStore } from "./dashboard/db-store.ts";
 import { loadApiConfig } from "./config.ts";
 import { buildServer } from "./server.ts";
 
@@ -35,6 +36,7 @@ const app = buildServer({
       : { handlerTimeoutMs: config.hardening.handlerTimeoutMs }),
   },
   checkCacheTtlMs: config.hardening.checkCacheTtlMs,
+  ...(conn ? { dashboard: { store: createDbDashboardStore(conn.db) } } : {}),
   ...(conn
     ? {
         proposals: {

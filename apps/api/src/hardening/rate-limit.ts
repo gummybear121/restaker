@@ -72,7 +72,7 @@ export const perMinute = (limit: number): RateLimit => ({ limit, windowMs: 60_00
 
 export const CHECK_ROUTE = "/v1/mainnet/accounts/:id/check";
 
-/** check 30/min, other mainnet reads 60/min, auth 10/min, moves and proposals 20/min, per client. */
+/** check 30/min, other mainnet reads 60/min, auth 10/min, moves and proposals 20/min, me 30/min, per client. */
 export const DEFAULT_ROUTE_GROUPS: readonly RouteGroup[] = [
   { name: "check", match: (r) => r.url === CHECK_ROUTE, limit: perMinute(30) },
   { name: "mainnet", match: (r) => r.url.startsWith("/v1/mainnet/"), limit: perMinute(60) },
@@ -82,6 +82,7 @@ export const DEFAULT_ROUTE_GROUPS: readonly RouteGroup[] = [
     match: (r) => r.url.startsWith("/v1/moves/") || r.url.startsWith("/v1/proposals"),
     limit: perMinute(20),
   },
+  { name: "me", match: (r) => r.url.startsWith("/v1/me/"), limit: perMinute(30) },
 ];
 
 export const DEFAULT_FALLBACK: RateLimit = perMinute(120);
