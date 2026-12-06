@@ -8,10 +8,15 @@ import {
   archivedAccount,
   archivedAccountWithKey,
   ECDSA_ACCOUNT,
+  ecdsaSignatureMap,
   ED25519_ACCOUNT,
   keyListHex,
+  newEcdsa,
   newEd25519,
+  prefixedBytes,
+  sha256SignEcdsa,
   walletSign,
+  walletSignEcdsa,
 } from "./test-support.ts";
 
 const SECRET = Buffer.from("test-session-secret-0123456789abcdef", "utf8");
@@ -177,15 +182,69 @@ describe("POST /v1/auth/verify", () => {
     expect(res.json()).toMatchObject({ error: "key_list_not_supported" });
   });
 
-  it("refuses the real ECDSA account as not supported yet", async () => {
+  it("signs in an ECDSA secp256k1 account end to end (SDK 2.90.1 key)", async () => {
+    const key = newEcdsa();
+    const s = server({
+      [ECDSA_ACCOUNT]: archivedAccountWithKey(ECDSA_ACCOUNT, { _type: "ECDSA_SECP256K1", key: key.hex }),
+    });
+    const c = await s.challenge(ECDSA_ACCOUNT);
+    const payload = {
+      challengeId: c.challengeId,
+      signature: walletSignEcdsa(key, c.message),
+      message: c.message,
+    };
+    const res = await s.verify(payload);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    const body = res.json<{ token: string; accountId: string; expiresAt: string }>();
+    expect(body).toMatchObject({ accountId: ECDSA_ACCOUNT, expiresAt: "2026-12-07T00:00:00.000Z" });
+    const session = verifySessionToken(body.token, { secret: SECRET, now: T0 });
+    expect(session.ok && session.claims.accountId).toBe(ECDSA_ACCOUNT);
+
+    const again = await s.verify(payload);
+    expect(again.statusCode).toBe(401);
+    expect(again.json()).toMatchObject({ error: "unknown_challenge" });
+  });
+
+  it("refuses ECDSA: wrong key, tampered text, SHA-256 hash, 65 bytes, expired", async () => {
+    const key = newEcdsa();
+    const s = server({
+      [ECDSA_ACCOUNT]: archivedAccountWithKey(ECDSA_ACCOUNT, { _type: "ECDSA_SECP256K1", key: key.hex }),
+    });
+    const attempt = async (sign: (message: string) => string) => {
+      const c = await s.challenge(ECDSA_ACCOUNT);
+      return s.verify({ challengeId: c.challengeId, signature: sign(c.message) });
+    };
+    const refused = [
+      await attempt((m) => walletSignEcdsa(newEcdsa(), m)),
+      await attempt((m) => walletSignEcdsa(key, m.replace(ECDSA_ACCOUNT, "0.0.2"))),
+      await attempt((m) => ecdsaSignatureMap(key, sha256SignEcdsa(key, m))),
+      await attempt((m) => ecdsaSignatureMap(key, new Uint8Array([...key.sdkKey.sign(prefixedBytes(m)), 1]))),
+    ];
+    for (const res of refused) {
+      expect(res.statusCode).toBe(401);
+      expect(res.json()).toMatchObject({ error: "bad_signature" });
+    }
+
+    const c = await s.challenge(ECDSA_ACCOUNT);
+    s.advance(5 * 60 * 1000);
+    const expired = await s.verify({
+      challengeId: c.challengeId,
+      signature: walletSignEcdsa(key, c.message),
+    });
+    expect(expired.statusCode).toBe(401);
+    expect(expired.json()).toMatchObject({ error: "challenge_expired" });
+  });
+
+  it("refuses another key's signature for the real archived ECDSA account", async () => {
     const s = server({ [ECDSA_ACCOUNT]: archivedAccount(ECDSA_ACCOUNT) });
     const c = await s.challenge(ECDSA_ACCOUNT);
     const res = await s.verify({
       challengeId: c.challengeId,
-      signature: walletSign(newEd25519(), c.message),
+      signature: walletSignEcdsa(newEcdsa(), c.message),
     });
     expect(res.statusCode).toBe(401);
-    expect(res.json()).toMatchObject({ error: "ecdsa_not_supported_yet" });
+    expect(res.json()).toMatchObject({ error: "bad_signature" });
   });
 
   it("answers 503 when the mirror cannot be read and 400 on a malformed body", async () => {

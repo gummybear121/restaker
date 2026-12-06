@@ -1,3 +1,4 @@
+import { createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { VerifyChallengeDeps } from "./challenge.ts";
 import {
@@ -15,11 +16,19 @@ import {
   archivedAccount,
   archivedAccountWithKey,
   ECDSA_ACCOUNT,
+  ecdsaNodeKey,
+  ecdsaSignatureMap,
   ED25519_ACCOUNT,
+  flipS,
+  isLowS,
   KEYLESS_ACCOUNT,
   keyListHex,
+  newEcdsa,
   newEd25519,
+  prefixedBytes,
+  sha256SignEcdsa,
   walletSign,
+  walletSignEcdsa,
 } from "./test-support.ts";
 
 const T0 = new Date("2026-12-06T12:00:00.000Z");
@@ -320,15 +329,15 @@ describe("verifyChallengeResponse", () => {
     if (!res.ok) expect(res.message).toMatch(/key list or threshold key/);
   });
 
-  it("refuses an ECDSA secp256k1 account (real archived record, unmodified) as not supported yet", async () => {
-    const s = setup(archivedAccount(ECDSA_ACCOUNT), ECDSA_ACCOUNT);
+  it("refuses an unknown key type with a clear reason", async () => {
+    const s = setup(archivedAccountWithKey(ED25519_ACCOUNT, { _type: "RSA_3072", key: "00ff" }));
     await s.put();
-    const key = newEd25519();
     const res = await verifyChallengeResponse(
-      { challengeId: s.challenge.id, signature: walletSign(key, s.challenge.message) },
+      { challengeId: s.challenge.id, signature: walletSign(newEd25519(), s.challenge.message) },
       s.deps,
     );
-    expect(res).toMatchObject({ ok: false, reason: "ecdsa_not_supported_yet" });
+    expect(res).toMatchObject({ ok: false, reason: "unsupported_key_type" });
+    if (!res.ok) expect(res.message).toMatch(/RSA_3072/);
   });
 
   it("refuses a keyless account (real archived 0.0.800)", async () => {
@@ -370,6 +379,187 @@ describe("verifyChallengeResponse", () => {
     await s.put();
     const res = await verifyChallengeResponse({ challengeId: s.challenge.id, signature: "%%%" }, s.deps);
     expect(res).toMatchObject({ ok: false, reason: "malformed_signature" });
+  });
+});
+
+describe("a signatureMap made by the real wallet library: ECDSA secp256k1", () => {
+  // Produced once (2026-12-06) with a throwaway PrivateKey.generateECDSA() of @hiero-ledger/sdk 2.90.1
+  // signing the prefixed text, packed as a SignatureMap {sigPair {pubKeyPrefix: 33-byte compressed key,
+  // ECDSA_secp256k1: 64-byte r||s}}. hedera-wallet-connect 2.1.3's verifyMessageSignature (with its SDK
+  // 2.79.0 PublicKey.fromStringECDSA) accepted it and refused it for any other text; the library's own
+  // signerSignaturesToSignatureMap gives the same 103-byte shape for an ECDSA key.
+  const message = "restaker.app wants you to sign in:\n0.0.10928850\nNonce: abc";
+  const signatureMap =
+    "CmUKIQJo7vophpuWppfBzOD872T5684xbhcF1zuOZsgm8m3LrTJAsEy2JbMU2eR7YZYnp3fGkFq0D9lmvkNAv923EsoWTa94bIHtbv9Z2bIM0JeJB5Odd18lyhK98/ocZPOZ+uZWQg==";
+  const pub = "0268eefa29869b96a697c1cce0fcef64f9ebce316e1705d73b8e66c826f26dcbad";
+  const record = archivedAccountWithKey(ECDSA_ACCOUNT, { _type: "ECDSA_SECP256K1", key: pub });
+
+  it("decodes and verifies", () => {
+    const pairs = decodeSignatureMap(signatureMap);
+    expect(
+      pairs.map((p) => [p.kind, Buffer.from(p.pubKeyPrefix).toString("hex"), p.signature.length]),
+    ).toEqual([["ECDSASecp256k1", pub, 64]]);
+    expect(verifyAccountSignature(record, ECDSA_ACCOUNT, message, pairs)).toEqual({
+      ok: true,
+      keyType: "ECDSA_SECP256K1",
+    });
+  });
+
+  it("fails for any other text and for the same bytes read as an Ed25519 key", () => {
+    const pairs = decodeSignatureMap(signatureMap);
+    expect(verifyAccountSignature(record, ECDSA_ACCOUNT, message + " ", pairs)).toMatchObject({
+      ok: false,
+      reason: "bad_signature",
+    });
+    const asEd = archivedAccountWithKey(ECDSA_ACCOUNT, { _type: "ED25519", key: pub });
+    expect(verifyAccountSignature(asEd, ECDSA_ACCOUNT, message, pairs)).toMatchObject({
+      ok: false,
+      reason: "bad_signature",
+    });
+  });
+});
+
+describe("verifyChallengeResponse: ECDSA secp256k1 (SDK 2.90.1 PrivateKey.generateECDSA)", () => {
+  const ecdsaRecord = (hex: string) =>
+    archivedAccountWithKey(ECDSA_ACCOUNT, { _type: "ECDSA_SECP256K1", key: hex });
+
+  async function ecdsaSetup() {
+    const key = newEcdsa();
+    const s = setup(ecdsaRecord(key.hex), ECDSA_ACCOUNT);
+    await s.put();
+    return { key, s };
+  }
+
+  it("accepts the SDK's signature of the prefixed challenge text", async () => {
+    const { key, s } = await ecdsaSetup();
+    expect(key.raw.length).toBe(33);
+    const res = await verifyChallengeResponse(
+      { challengeId: s.challenge.id, signature: walletSignEcdsa(key, s.challenge.message) },
+      s.deps,
+    );
+    expect(res).toMatchObject({ ok: true, accountId: ECDSA_ACCOUNT, keyType: "ECDSA_SECP256K1" });
+    expect(s.loads).toEqual([ECDSA_ACCOUNT]);
+  });
+
+  it("refuses a signature by another ECDSA key", async () => {
+    const { s } = await ecdsaSetup();
+    const res = await verifyChallengeResponse(
+      { challengeId: s.challenge.id, signature: walletSignEcdsa(newEcdsa(), s.challenge.message) },
+      s.deps,
+    );
+    expect(res).toMatchObject({ ok: false, reason: "bad_signature" });
+  });
+
+  it("refuses another key's signature even when it claims the account key as pubKeyPrefix", async () => {
+    // The unmodified real archived ECDSA record: nobody here holds its private key.
+    const s = setup(archivedAccount(ECDSA_ACCOUNT), ECDSA_ACCOUNT);
+    await s.put();
+    const realKey = new Uint8Array(
+      Buffer.from("03e5f974698564163441bfad27657dd09968e03bab13b1b54e7b04d16b396ef79c", "hex"),
+    );
+    const other = newEcdsa();
+    const signature = ecdsaSignatureMap(
+      { ...other, raw: realKey },
+      other.sdkKey.sign(prefixedBytes(s.challenge.message)),
+    );
+    const res = await verifyChallengeResponse({ challengeId: s.challenge.id, signature }, s.deps);
+    expect(res).toMatchObject({ ok: false, reason: "bad_signature" });
+  });
+
+  it("refuses a signature over tampered text", async () => {
+    const { key, s } = await ecdsaSetup();
+    const tampered = s.challenge.message.replace("Network: hedera:mainnet", "Network: hedera:testnet");
+    expect(tampered).not.toBe(s.challenge.message);
+    const res = await verifyChallengeResponse(
+      { challengeId: s.challenge.id, signature: walletSignEcdsa(key, tampered) },
+      s.deps,
+    );
+    expect(res).toMatchObject({ ok: false, reason: "bad_signature" });
+  });
+
+  it("refuses an ECDSA signature over SHA-256 of the text instead of keccak256", async () => {
+    const { key, s } = await ecdsaSetup();
+    const sig = sha256SignEcdsa(key, s.challenge.message);
+    // It is a valid secp256k1 signature by the same key, just over the wrong hash.
+    const nodePublic = createPublicKey(ecdsaNodeKey(key));
+    const bytes = prefixedBytes(s.challenge.message);
+    expect(cryptoVerify("sha256", bytes, { key: nodePublic, dsaEncoding: "ieee-p1363" }, sig)).toBe(true);
+    expect(sig.length).toBe(64);
+    expect(isLowS(sig)).toBe(true);
+    const res = await verifyChallengeResponse(
+      { challengeId: s.challenge.id, signature: ecdsaSignatureMap(key, sig) },
+      s.deps,
+    );
+    expect(res).toMatchObject({ ok: false, reason: "bad_signature" });
+  });
+
+  it("refuses a 65-byte (r||s||v) signature", async () => {
+    const key = newEcdsa();
+    for (const v of [0, 1, 27]) {
+      const t = setup(ecdsaRecord(key.hex), ECDSA_ACCOUNT);
+      await t.put();
+      // The 64-byte prefix is a valid signature of this challenge; only the appended v byte is wrong.
+      const sig = key.sdkKey.sign(prefixedBytes(t.challenge.message));
+      expect(sig.length).toBe(64);
+      const res = await verifyChallengeResponse(
+        { challengeId: t.challenge.id, signature: ecdsaSignatureMap(key, new Uint8Array([...sig, v])) },
+        t.deps,
+      );
+      expect(res).toMatchObject({ ok: false, reason: "bad_signature" });
+    }
+  });
+
+  it("refuses the high-S twin of a valid signature", async () => {
+    const { key, s } = await ecdsaSetup();
+    const sig = key.sdkKey.sign(prefixedBytes(s.challenge.message));
+    expect(isLowS(sig)).toBe(true);
+    const res = await verifyChallengeResponse(
+      { challengeId: s.challenge.id, signature: ecdsaSignatureMap(key, flipS(sig)) },
+      s.deps,
+    );
+    expect(res).toMatchObject({ ok: false, reason: "bad_signature" });
+  });
+
+  it("refuses a valid ECDSA signature put in the ed25519 field, and an Ed25519 one for an ECDSA account", async () => {
+    const { key, s } = await ecdsaSetup();
+    const sig = key.sdkKey.sign(prefixedBytes(s.challenge.message));
+    const res = await verifyChallengeResponse(
+      {
+        challengeId: s.challenge.id,
+        signature: encodeSignatureMap([{ pubKeyPrefix: key.raw, kind: "ed25519", signature: sig }]),
+      },
+      s.deps,
+    );
+    expect(res).toMatchObject({ ok: false, reason: "bad_signature" });
+
+    const t = setup(ecdsaRecord(key.hex), ECDSA_ACCOUNT);
+    await t.put();
+    const res2 = await verifyChallengeResponse(
+      { challengeId: t.challenge.id, signature: walletSign(newEd25519(), t.challenge.message) },
+      t.deps,
+    );
+    expect(res2).toMatchObject({ ok: false, reason: "bad_signature" });
+  });
+
+  it("refuses a replay: a challenge is single use", async () => {
+    const { key, s } = await ecdsaSetup();
+    const input = { challengeId: s.challenge.id, signature: walletSignEcdsa(key, s.challenge.message) };
+    expect((await verifyChallengeResponse(input, s.deps)).ok).toBe(true);
+    expect(await verifyChallengeResponse(input, s.deps)).toMatchObject({
+      ok: false,
+      reason: "unknown_challenge",
+    });
+  });
+
+  it("refuses an expired challenge", async () => {
+    const { key, s } = await ecdsaSetup();
+    s.setClock(new Date(T0.getTime() + CHALLENGE_TTL_MS));
+    const res = await verifyChallengeResponse(
+      { challengeId: s.challenge.id, signature: walletSignEcdsa(key, s.challenge.message) },
+      s.deps,
+    );
+    expect(res).toMatchObject({ ok: false, reason: "challenge_expired" });
+    expect(s.loads).toEqual([]);
   });
 });
 

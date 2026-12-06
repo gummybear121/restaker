@@ -23,11 +23,14 @@
  *   src/Ed25519PrivateKey.js: `ed25519.sign(bytes, privateKey)`), so node:crypto verifies it as is.
  * - ECDSA secp256k1 signs keccak256(message) with no further hashing, 64-byte r||s, low S
  *   (src/primitive/ecdsa.js: `secp256k1.sign(keccak256(msg), key, { prehash: false })`).
- *   node:crypto (Node 22, OpenSSL 3.5.4) has no Keccak-256 (only SHA3-256, different padding) and its
- *   ECDSA verify always hashes the input (algorithm null means SHA-256 for EC keys), so it cannot
- *   check a keccak prehash. @noble/hashes and @noble/curves are in the pnpm store but not resolvable
- *   from apps/api without a package.json change. ECDSA accounts are therefore refused for now with
- *   reason `ecdsa_not_supported_yet`.
+ *   node:crypto has no Keccak-256 and its ECDSA verify always hashes the input, so ECDSA goes through
+ *   @restaker/hedera verifyMessageSignature (SDK 2.90.1 PublicKey.verify: keccak256 of the exact
+ *   prefixed bytes, 64-byte r||s only). That verify (@noble/curves 2.x, lowS on by default) refuses a
+ *   high-S signature; we keep that: the SDK and wallets only make low-S ones, and a challenge is
+ *   single use, so malleability buys an attacker nothing anyway.
+ * - Ed25519 stays on node:crypto (OpenSSL), unchanged.
+ * - Key lists / threshold keys (mirror `_type: "ProtobufEncoded"`) and any other key type are refused
+ *   with their own reasons: sign-in proves control of one single key.
  *
  * The account key comes from the raw mirror account record (`key: { _type, key: hex } | null`).
  * The core AccountSchema strips `key`, so the loader must hand over the unparsed record.
@@ -35,6 +38,7 @@
 import { createPublicKey, randomBytes, verify as cryptoVerify } from "node:crypto";
 import { z } from "zod";
 import type { StakeNetwork } from "@restaker/core";
+import { verifyMessageSignature } from "@restaker/hedera";
 
 export const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
@@ -319,7 +323,6 @@ export type VerifyFailureReason =
   | "account_deleted"
   | "account_has_no_key"
   | "key_list_not_supported"
-  | "ecdsa_not_supported_yet"
   | "unsupported_key_type"
   | "bad_signature";
 
@@ -328,9 +331,11 @@ export interface VerifyFailure {
   reason: VerifyFailureReason;
   message: string;
 }
-export type KeyCheckResult = { ok: true; keyType: "ED25519" } | VerifyFailure;
+/** The single-key account types sign-in accepts, as the mirror names them in `key._type`. */
+export type SignInKeyType = "ED25519" | "ECDSA_SECP256K1";
+export type KeyCheckResult = { ok: true; keyType: SignInKeyType } | VerifyFailure;
 export type VerifyResult =
-  { ok: true; accountId: string; keyType: "ED25519"; challenge: Challenge } | VerifyFailure;
+  { ok: true; accountId: string; keyType: SignInKeyType; challenge: Challenge } | VerifyFailure;
 
 const fail = (reason: VerifyFailureReason, message: string): VerifyFailure => ({
   ok: false,
@@ -376,30 +381,39 @@ export function verifyAccountSignature(
   if (acct.deleted) return fail("account_deleted", `${accountId} is deleted`);
   if (acct.key === null)
     return fail("account_has_no_key", `${accountId} has no key, so nobody can sign for it`);
+  const keyHex = acct.key.key;
+  const rawKey = new Uint8Array(Buffer.from(keyHex, "hex"));
+  let keyType: SignInKeyType;
+  let pairKind: SignatureKind;
+  let check: (data: Uint8Array, signature: Uint8Array) => boolean;
   switch (acct.key._type) {
     case "ED25519":
+      keyType = "ED25519";
+      pairKind = "ed25519";
+      check = (data, signature) => ed25519Verify(rawKey, data, signature);
+      break;
+    case "ECDSA_SECP256K1":
+      keyType = "ECDSA_SECP256K1";
+      pairKind = "ECDSASecp256k1";
+      check = (data, signature) => verifyMessageSignature(keyHex, "ECDSA_SECP256K1", data, signature);
       break;
     case "ProtobufEncoded":
       return fail(
         "key_list_not_supported",
         `${accountId} is controlled by a key list or threshold key; sign-in supports single-key accounts only`,
       );
-    case "ECDSA_SECP256K1":
-      return fail(
-        "ecdsa_not_supported_yet",
-        `${accountId} has an ECDSA secp256k1 key; sign-in supports Ed25519 accounts only for now`,
-      );
     default:
-      return fail("unsupported_key_type", `${accountId} has a key of type ${acct.key._type}`);
+      return fail(
+        "unsupported_key_type",
+        `${accountId} has a key of type ${acct.key._type}; sign-in supports Ed25519 and ECDSA secp256k1 keys`,
+      );
   }
-  const rawKey = new Uint8Array(Buffer.from(acct.key.key, "hex"));
   const data = new Uint8Array(Buffer.from(prefixMessageToSign(message), "utf8"));
   const ok = pairs.some(
-    (p) =>
-      p.kind === "ed25519" && startsWith(rawKey, p.pubKeyPrefix) && ed25519Verify(rawKey, data, p.signature),
+    (p) => p.kind === pairKind && startsWith(rawKey, p.pubKeyPrefix) && check(data, p.signature),
   );
   if (!ok) return fail("bad_signature", `no valid signature by the key of ${accountId}`);
-  return { ok: true, keyType: "ED25519" };
+  return { ok: true, keyType };
 }
 
 export interface VerifyChallengeInput {
