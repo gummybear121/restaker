@@ -1,15 +1,8 @@
-import type {
-  Account,
-  AccountUpdate,
-  MoveExecutedEvent,
-  OpenProposal,
-  ReconcileOutcome,
-} from "@restaker/core";
+import type { Account, AccountUpdate, OpenProposal, ReconcileOutcome } from "@restaker/core";
 import {
   accountUpdates,
   checkLedgerSalt,
   encodeLedgerMessage,
-  isHashedHolder,
   ledgerHolder,
   MirrorTransactionsPageSchema,
   parseMirrorJson,
@@ -62,17 +55,6 @@ export function saltedHolderRef(salt: string): HolderRef {
 /** For deployments without a salt: publishes account IDs and refuses holders who opted into a hash. */
 export const accountIdHolderRef: HolderRef = (accountId, optHash) =>
   ledgerHolder(accountId, undefined, optHash);
-
-/**
- * The move_executed event as published: without `tx` when the holder is a salted hash, because a
- * transaction ID starts with the payer's account and would re-identify them.
- */
-function publishedMove(event: MoveExecutedEvent): MoveExecutedEvent {
-  if (!isHashedHolder(event.c)) return event;
-  const published = { ...event };
-  delete published.tx;
-  return published;
-}
 
 export interface ReconcileDeps {
   mirror: Mirror;
@@ -144,7 +126,7 @@ export function closeFor(outcome: ReconcileOutcome, actor: string): ProposalClos
           confirmedPd: outcome.confirmedPd,
           path: outcome.path,
         },
-        ledger: { msgId: outcome.event.id, payload: encodeLedgerMessage(publishedMove(outcome.event)) },
+        ledger: { msgId: outcome.event.id, payload: encodeLedgerMessage(outcome.event) },
         audit: {
           actor,
           detail: {
