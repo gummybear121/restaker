@@ -61,15 +61,15 @@ export function ConnectWallet({ className, children }: { className: string; chil
   }
 
   return (
-    <>
+    <span className="connect-wallet">
       <button type="button" className={className} onClick={() => void connect()} disabled={busy}>
         {account ?? (busy ? "Connecting…" : children)}
       </button>
       {error && (
-        <span className="visually-hidden" role="alert">
+        <span className="connect-error" role="alert">
           {error}
         </span>
       )}
-    </>
+    </span>
   );
 }

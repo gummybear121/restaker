@@ -38,6 +38,10 @@ export interface Wallet {
 
 let wallet: Promise<Wallet> | undefined;
 
+/** How long the relay gets to hand out a pairing URI, and the holder to approve in the extension. */
+const RELAY_TIMEOUT_MS = 12_000;
+const APPROVAL_TIMEOUT_MS = 120_000;
+
 export function getWallet(projectId: string, network: StakeNetwork): Promise<Wallet> {
   wallet ??= init(projectId, network);
   return wallet;
@@ -100,19 +104,46 @@ async function init(projectId: string, network: StakeNetwork): Promise<Wallet> {
   }
 
   async function connectExtension(ext: ExtensionData): Promise<void> {
-    const onUri = (uri: string) => extensionConnect(ext.id, ext.availableInIframe, uri);
+    let paired = false;
+    const onUri = (uri: string) => {
+      paired = true;
+      extensionConnect(ext.id, ext.availableInIframe, uri);
+    };
     provider.on("display_uri", onUri);
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    // Without these the button would wait forever: the relay may never hand out a pairing URI (most
+    // often the site's origin is not in the Reown project's allowed domains), or the wallet never answers.
+    const timeout = new Promise<never>((_, reject) => {
+      timers.push(
+        setTimeout(() => {
+          if (!paired)
+            reject(
+              new Error(
+                `the WalletConnect relay did not start a pairing. Check that ${window.location.origin} is in the Reown project's allowed domains, then reload and try again.`,
+              ),
+            );
+        }, RELAY_TIMEOUT_MS),
+        setTimeout(
+          () => reject(new Error(`${ext.name ?? "the wallet"} did not answer. Unlock it, then try again.`)),
+          APPROVAL_TIMEOUT_MS,
+        ),
+      );
+    });
     try {
-      await provider.connect({
-        optionalNamespaces: {
-          [hederaNamespace]: {
-            methods: Object.values(HederaJsonRpcMethod),
-            chains: [chain.caipNetworkId],
-            events: Object.values(HederaSessionEvent),
+      await Promise.race([
+        provider.connect({
+          optionalNamespaces: {
+            [hederaNamespace]: {
+              methods: Object.values(HederaJsonRpcMethod),
+              chains: [chain.caipNetworkId],
+              events: Object.values(HederaSessionEvent),
+            },
           },
-        },
-      });
+        }),
+        timeout,
+      ]);
     } finally {
+      for (const t of timers) clearTimeout(t);
       provider.removeListener("display_uri", onUri);
     }
     extensionId = ext.availableInIframe ? null : ext.id;
