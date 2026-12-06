@@ -20,6 +20,7 @@ export * from "./reconcile.ts";
 export * from "./payout-keeper.ts";
 export * from "./explain.ts";
 export * from "./ledger/replay.ts";
+export * from "./consent.ts";
 export * from "./fee.ts";
 export * from "./checker.ts";
 export * from "./self-check.ts";

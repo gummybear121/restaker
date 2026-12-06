@@ -15,6 +15,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <a href="/" className="brand">
             Restaker
           </a>
+          <a href="/onboarding">Get started</a>
           <a href="/#nodes">Node health</a>
           <a href="/method">Method</a>
           <a href="/ledger">Ledger</a>

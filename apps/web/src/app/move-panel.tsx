@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import type { PreparedStakeMove, StakeMoveIntent, StakeNetwork } from "@restaker/core";
 import { StakeMoveIntentSchema } from "@restaker/core";
 import type { MoveVerification } from "../lib/stake-move-2790.ts";
@@ -18,8 +19,10 @@ interface Prepared {
 }
 
 export function MovePanel() {
-  const [holder, setHolder] = useState("");
-  const [nodeId, setNodeId] = useState("");
+  // Initial values from /move?holder=0.0.x&node=N (the onboarding flow links here).
+  const searchParams = useSearchParams();
+  const [holder, setHolder] = useState(() => searchParams.get("holder") ?? "");
+  const [nodeId, setNodeId] = useState(() => searchParams.get("node") ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<Prepared | null>(null);

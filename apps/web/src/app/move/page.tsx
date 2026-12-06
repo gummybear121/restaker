@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { MovePanel } from "../move-panel.tsx";
 
 export default function Home() {
@@ -8,7 +9,16 @@ export default function Home() {
         The API builds the transaction. This page rebuilds it with its own SDK and sends it to your wallet
         only if the bytes match exactly. Your wallet signs and pays the fee (about $0.0002).
       </p>
-      <MovePanel />
+      {/* MovePanel reads ?holder= and ?node= with useSearchParams, which needs a Suspense boundary. */}
+      <Suspense
+        fallback={
+          <section className="panel">
+            <p className="muted">Loading…</p>
+          </section>
+        }
+      >
+        <MovePanel />
+      </Suspense>
     </main>
   );
 }
