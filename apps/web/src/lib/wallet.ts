@@ -12,6 +12,7 @@ import {
 } from "@hashgraph/hedera-wallet-connect";
 import { createAppKit } from "@reown/appkit";
 import type { PreparedStakeMove, StakeNetwork } from "@restaker/core";
+import { forgetWallet, rememberedWallet, rememberWallet } from "./wallet-memory.ts";
 
 /**
  * Reown AppKit with the native Hedera adapter, as in the hedera-wallet-connect 2.1.3 README (V1 setup).
@@ -70,16 +71,26 @@ async function init(projectId: string, network: StakeNetwork): Promise<Wallet> {
     networks: [chain],
   });
 
-  let current: string | null = null;
+  /** The session's account on this network (CAIP-10 hedera:<network>:0.0.x), or null. */
+  const sessionAccount = (): string | null => {
+    const accounts: string[] = provider.session?.namespaces[hederaNamespace]?.accounts ?? [];
+    const own = accounts.find((a) => a.startsWith(`hedera:${network}:`));
+    return own?.split(":").pop() ?? null;
+  };
+
+  // A session restored from WalletConnect's storage (the holder connected before this page loaded).
+  let current: string | null = sessionAccount();
   const listeners = new Set<(a: string | null) => void>();
   /** The extension the current session was paired with; its popup is opened before each request. */
-  let extensionId: string | null = null;
+  let extensionId: string | null = current ? rememberedWallet() || null : null;
+  if (!current) forgetWallet();
   appKit.subscribeAccount((state) => {
     // CAIP-10 for the hedera namespace: hedera:<network>:<shard.realm.num>. Keep the account part.
     const address = state?.address ?? null;
     // AppKit does not know a session paired with an extension; its "no account" must not clear it.
-    if (!address && extensionId) return;
+    if (!address && provider.session) return;
     current = address ? (address.split(":").pop() ?? null) : null;
+    if (current) rememberWallet(extensionId);
     for (const l of listeners) l(current);
   });
 
@@ -95,6 +106,7 @@ async function init(projectId: string, network: StakeNetwork): Promise<Wallet> {
   };
   provider.on("session_delete", () => {
     extensionId = null;
+    forgetWallet();
     setAccount(null);
   });
 
@@ -148,8 +160,9 @@ async function init(projectId: string, network: StakeNetwork): Promise<Wallet> {
       provider.removeListener("display_uri", onUri);
     }
     extensionId = ext.availableInIframe ? null : ext.id;
-    const accounts: string[] = provider.session?.namespaces[hederaNamespace]?.accounts ?? [];
-    setAccount(accounts[0]?.split(":").pop() ?? null);
+    const account = sessionAccount();
+    if (account) rememberWallet(extensionId);
+    setAccount(account);
   }
 
   /** Brings the extension's popup forward so the holder sees the request. */
