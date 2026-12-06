@@ -1,9 +1,10 @@
-import type { LedgerMessage } from "@restaker/core";
+import { DEFAULT_FEE_TERMS, type LedgerEntry, type LedgerMessage, merkleRoot } from "@restaker/core";
 import { hbar } from "./format.ts";
 
 /**
  * Browser-side helpers for the `/ledger` replay page: which topic to read, how to page through the
- * public mainnet mirror, and how to show tinybar amounts without rounding small costs to zero.
+ * public mainnet mirror, how to show tinybar amounts without rounding small costs to zero, how to
+ * group the messages for display, and an independent check of every fee's snapshot basis.
  * The P&L itself is `replayLedger` in @restaker/core.
  */
 
@@ -102,6 +103,22 @@ export function consensusTime(ts: string): string {
   return new Date(Number(BigInt(s) * 1000n + BigInt(ns.padEnd(9, "0").slice(0, 3)))).toISOString();
 }
 
+type Msg<T extends LedgerMessage["t"]> = Extract<LedgerMessage, { t: T }>;
+
+/** True for a holder published as a salted hash (`h:<hex>`). Shown as is: never resolved. */
+export function isHashedHolder(holder: string): boolean {
+  return holder.startsWith("h:");
+}
+
+/**
+ * A transaction ID a message may leave out. `move_executed` omits it for a hashed holder, because a
+ * transaction ID starts with the payer's account and would re-identify them.
+ */
+export function txText(holder: string, tx: string | undefined): string {
+  if (tx !== undefined) return tx;
+  return isHashedHolder(holder) ? "not published (hashed holder)" : "not published";
+}
+
 const tb = (s: string) => `${hbarExact(BigInt(s))} HBAR`;
 
 /** A one-line, human summary of a ledger message for the message table. */
@@ -114,9 +131,9 @@ export function describeLedgerMessage(m: LedgerMessage): string {
     case "decision":
       return `${m.c}: node ${m.from} → ${m.to}, stake ${tb(m.b)}, gain ${tb(m.gainDay)}/day`;
     case "decision_set":
-      return `${m.count} decisions, root ${m.root.slice(0, 12)}…`;
+      return `${m.count} decisions (${m.algo}), Merkle root ${m.root.slice(0, 12)}…`;
     case "move_executed":
-      return `${m.c}: node ${m.from} → ${m.to}, tx ${m.tx}`;
+      return `${m.c}: node ${m.from} → ${m.to}, tx ${txText(m.c, m.tx)}`;
     case "payout_trigger":
       return `${m.c}: ${m.reason}, tx ${m.tx}`;
     case "allowance":
@@ -132,6 +149,261 @@ export function describeLedgerMessage(m: LedgerMessage): string {
     case "pnl_daily":
       return `rev ${tb(m.rev)}, cost ${tb(m.cost)}, net ${tb(m.net)}`;
     case "correction":
-      return `corrects ${m.ref}: ${m.reason}, refund tx ${m.refundTx}`;
+      return `corrects ${m.ref}: ${m.reason}, ${m.amt === undefined ? "no refund amount" : `refund ${tb(m.amt)}`}, refund tx ${m.refundTx}`;
   }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Grouping for display. Only the first message of each id counts, as in the replay.
+// ---------------------------------------------------------------------------------------------------
+
+export interface Shown<T extends LedgerMessage["t"]> {
+  sequence: number;
+  message: Msg<T>;
+}
+
+/** How a period's decisions were published: one message each, or one `decision_set` root. */
+export interface DecisionDay {
+  period: number;
+  individual: number;
+  sets: Shown<"decision_set">[];
+}
+
+/** A fee assessment with what was pulled against it and what was refunded of that. */
+export interface FeeRow extends Shown<"fee_assessed"> {
+  collected: bigint;
+  refunded: bigint;
+}
+
+export interface LedgerSections {
+  decisionDays: DecisionDay[];
+  moves: Shown<"move_executed">[];
+  payoutTriggers: Shown<"payout_trigger">[];
+  allowances: Shown<"allowance">[];
+  fees: FeeRow[];
+  collections: Shown<"fee_collected">[];
+  corrections: Shown<"correction">[];
+}
+
+/**
+ * The replay's counted messages grouped by what the page shows. A refund (`correction.amt`) is
+ * attributed to an assessment when the correction refers to the assessment or to a collection of it.
+ */
+export function ledgerSections(entries: readonly LedgerEntry[]): LedgerSections {
+  const out: LedgerSections = {
+    decisionDays: [],
+    moves: [],
+    payoutTriggers: [],
+    allowances: [],
+    fees: [],
+    collections: [],
+    corrections: [],
+  };
+  const days = new Map<number, DecisionDay>();
+  const day = (period: number): DecisionDay => {
+    const d = days.get(period) ?? { period, individual: 0, sets: [] };
+    days.set(period, d);
+    return d;
+  };
+  for (const e of entries) {
+    if (e.duplicateOf !== null) continue;
+    const m = e.message;
+    const sequence = e.sequence;
+    switch (m.t) {
+      case "decision":
+        day(m.pd).individual += 1;
+        break;
+      case "decision_set":
+        day(m.pd).sets.push({ sequence, message: m });
+        break;
+      case "move_executed":
+        out.moves.push({ sequence, message: m });
+        break;
+      case "payout_trigger":
+        out.payoutTriggers.push({ sequence, message: m });
+        break;
+      case "allowance":
+        out.allowances.push({ sequence, message: m });
+        break;
+      case "fee_assessed":
+        out.fees.push({ sequence, message: m, collected: 0n, refunded: 0n });
+        break;
+      case "fee_collected":
+        out.collections.push({ sequence, message: m });
+        break;
+      case "correction":
+        out.corrections.push({ sequence, message: m });
+        break;
+      default:
+        break;
+    }
+  }
+  out.decisionDays = [...days.values()].sort((a, b) => a.period - b.period);
+
+  const fees = new Map(out.fees.map((f) => [f.message.id, f]));
+  const assessmentOf = new Map<string, string>();
+  for (const c of out.collections) {
+    assessmentOf.set(c.message.id, c.message.asm);
+    const f = fees.get(c.message.asm);
+    if (f) f.collected += BigInt(c.message.fee);
+  }
+  for (const c of out.corrections) {
+    if (c.message.amt === undefined) continue;
+    const f = fees.get(assessmentOf.get(c.message.ref) ?? c.message.ref);
+    if (f) f.refunded += BigInt(c.message.amt);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Fee basis check.
+// ---------------------------------------------------------------------------------------------------
+
+/**
+ * Snapshot windows a `fee_assessed` message can rest on. The rate a node paid for period p is
+ * published in the snapshot of p + 1, so an assessment of pdFrom..pdTo uses the snapshots of
+ * pdFrom + 1 .. pdTo + 1 ("later"). The first assessment after a move also uses the snapshot of
+ * pdFrom, the rates of the switch day it nets as `forfeitNet` ("first"). A non-zero forfeitNet means
+ * the first; zero can be either (leaving a removed node forfeits nothing), so both are tried.
+ */
+export interface BasisWindow {
+  kind: "first" | "later";
+  from: number;
+  to: number;
+}
+
+export function feeBasisWindows(m: Msg<"fee_assessed">): BasisWindow[] {
+  const first: BasisWindow = { kind: "first", from: m.pdFrom, to: m.pdTo + 1 };
+  const later: BasisWindow = { kind: "later", from: m.pdFrom + 1, to: m.pdTo + 1 };
+  return BigInt(m.forfeitNet) === 0n ? [later, first] : [first];
+}
+
+export interface BasisWindowCheck extends BasisWindow {
+  /** Periods in the window with no `snapshot` message on the topic. */
+  missing: number[];
+  /** Merkle root over the window's snapshot digests in period order; null when one is missing. */
+  root: string | null;
+}
+
+export type FeeBasisStatus = "match" | "mismatch" | "missing" | "malformed";
+
+export interface FeeBasisCheck {
+  sequence: number;
+  id: string;
+  holder: string;
+  pdFrom: number;
+  pdTo: number;
+  /** The published root (`basis[0]`), or null when the basis is not exactly one hash. */
+  published: string | null;
+  status: FeeBasisStatus;
+  windows: BasisWindowCheck[];
+  /** The window whose rebuilt root equals the published one. */
+  matched: BasisWindowCheck | null;
+  /** Periods that would decide the check but have no snapshot on the topic. */
+  missing: number[];
+  detail: string;
+}
+
+/** `sha` of the first counted `snapshot` message of each period. */
+export function snapshotDigests(entries: readonly LedgerEntry[]): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const e of entries) {
+    if (e.duplicateOf !== null || e.message.t !== "snapshot") continue;
+    if (!out.has(e.message.pd)) out.set(e.message.pd, e.message.sha);
+  }
+  return out;
+}
+
+function periodList(periods: readonly number[]): string {
+  return periods.join(", ");
+}
+
+/** Checks one `fee_assessed` basis against the snapshot digests published on the topic. */
+export async function checkFeeBasis(
+  sequence: number,
+  m: Msg<"fee_assessed">,
+  digests: ReadonlyMap<number, string>,
+): Promise<FeeBasisCheck> {
+  const base = { sequence, id: m.id, holder: m.c, pdFrom: m.pdFrom, pdTo: m.pdTo };
+  const malformed = (detail: string): FeeBasisCheck => ({
+    ...base,
+    published: m.basis.length === 1 ? (m.basis[0] ?? null) : null,
+    status: "malformed",
+    windows: [],
+    matched: null,
+    missing: [],
+    detail,
+  });
+  const published = m.basis.length === 1 ? m.basis[0] : undefined;
+  if (published === undefined)
+    return malformed(`the basis carries ${m.basis.length} hashes; it should carry one Merkle root`);
+  if (m.pdTo < m.pdFrom) return malformed(`pdTo ${m.pdTo} is before pdFrom ${m.pdFrom}`);
+  const span = m.pdTo - m.pdFrom + 1;
+  if (span > DEFAULT_FEE_TERMS.horizonDays)
+    return malformed(
+      `it covers ${span} periods, more than the ${DEFAULT_FEE_TERMS.horizonDays}-day fee horizon`,
+    );
+
+  const windows: BasisWindowCheck[] = [];
+  for (const w of feeBasisWindows(m)) {
+    const leaves: string[] = [];
+    const missing: number[] = [];
+    for (let p = w.from; p <= w.to; p++) {
+      const sha = digests.get(p);
+      if (sha === undefined) missing.push(p);
+      else leaves.push(sha);
+    }
+    windows.push({ ...w, missing, root: missing.length === 0 ? await merkleRoot(leaves) : null });
+  }
+
+  const matched = windows.find((w) => w.root === published) ?? null;
+  if (matched) {
+    const n = matched.to - matched.from + 1;
+    return {
+      ...base,
+      published,
+      status: "match",
+      windows,
+      matched,
+      missing: [],
+      detail: `rebuilt from the ${n} snapshot digest(s) of periods ${matched.from}–${matched.to}`,
+    };
+  }
+  const missing = [...new Set(windows.flatMap((w) => w.missing))].sort((a, b) => a - b);
+  if (missing.length > 0) {
+    return {
+      ...base,
+      published,
+      status: "missing",
+      windows,
+      matched: null,
+      missing,
+      detail: `the topic has no snapshot for period(s) ${periodList(missing)}, so the root cannot be rebuilt`,
+    };
+  }
+  return {
+    ...base,
+    published,
+    status: "mismatch",
+    windows,
+    matched: null,
+    missing: [],
+    detail: `no window of the topic's snapshots gives the published root: ${windows
+      .map((w) => `periods ${w.from}–${w.to} give ${(w.root ?? "").slice(0, 12)}…`)
+      .join("; ")}`,
+  };
+}
+
+/**
+ * Rebuilds the basis root of every counted `fee_assessed` message from the `snapshot` messages on
+ * the same topic. Pure apart from Web Crypto (SHA-256), which browsers expose only on HTTPS.
+ */
+export async function checkFeeBases(entries: readonly LedgerEntry[]): Promise<FeeBasisCheck[]> {
+  const digests = snapshotDigests(entries);
+  const out: FeeBasisCheck[] = [];
+  for (const e of entries) {
+    if (e.duplicateOf !== null || e.message.t !== "fee_assessed") continue;
+    out.push(await checkFeeBasis(e.sequence, e.message, digests));
+  }
+  return out;
 }

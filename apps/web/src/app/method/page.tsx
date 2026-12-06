@@ -175,6 +175,22 @@ export default function Method() {
         </li>
       </ul>
 
+      <h3>Checking a fee&apos;s basis</h3>
+      <p>
+        Each <code>fee_assessed</code> message on the public ledger carries one hash in <code>basis</code>:
+        the Merkle root over the archive digests of the snapshots the assessment used, in period order, built
+        the same way as a <code>decision_set</code> root (SHA-256 of each pair of digests; on a level with an
+        odd count the last digest is paired with itself; a single digest is its own root). The rate a node
+        paid in a period is published in the next period&apos;s snapshot, so an assessment of periods{" "}
+        <code>pdFrom</code> to <code>pdTo</code> rests on the snapshots of <code>pdFrom + 1</code> to{" "}
+        <code>pdTo + 1</code>, and the first assessment after a move also on the snapshot of{" "}
+        <code>pdFrom</code>. Every digest is published daily in a <code>snapshot</code> message on the same
+        topic, so anyone can rebuild the root. The <a href="/ledger">ledger replay</a> does this in your
+        browser and shows, for each assessment, whether the root matches, does not match, or cannot be rebuilt
+        because a snapshot is missing. Assessments are not revenue: only a collected fee counts, less any
+        refund.
+      </p>
+
       <p className="muted small">
         This is general information about how Restaker works. It is not investment advice. Staking rates are
         set by the Hedera protocol and can fall.

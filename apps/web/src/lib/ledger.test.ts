@@ -1,14 +1,41 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { bytesToBase64, encodeLedgerMessage, replayLedger, type LedgerMessage } from "@restaker/core";
 import {
+  allowanceLedgerMessage,
+  assessFee,
+  buildSnapshot,
+  bytesToBase64,
+  correctionLedgerMessage,
+  DEFAULT_FEE_TERMS,
+  decisionLedgerMessage,
+  decisionSetLedgerMessage,
+  encodeLedgerMessage,
+  feeAssessedLedgerMessage,
+  feeCollectedLedgerMessage,
+  ledgerHolder,
+  type LedgerMessage,
+  merkleRoot,
+  moveExecutedLedgerMessage,
+  payoutTriggerLedgerMessage,
+  type Proposal,
+  replayLedger,
+  snapshotLedgerMessage,
+} from "@restaker/core";
+import {
+  checkFeeBases,
   chooseTopic,
   consensusTime,
   describeLedgerMessage,
+  feeBasisWindows,
   fetchTopicMessages,
   firstPageUrl,
   hashscanTransactionUrl,
   hbarExact,
+  ledgerSections,
   nextPageUrl,
+  txText,
   usdMicros,
 } from "./ledger.ts";
 
@@ -148,5 +175,242 @@ describe("display", () => {
     expect(describeLedgerMessage(snapshot)).toBe(
       "R 4967, T 8,962,540,421 HBAR, b 1, 31 nodes, sha 13fbcd696703…",
     );
+  });
+});
+
+/*
+ * Fee basis vectors, CONSTRUCTED with core's own builders. The snapshot is the real archived period
+ * 20792 (packages/core/test/fixtures), re-dated to each period; the digests of 20792 and 20793 are the
+ * real archive digests, the others are SHA-256 of a label. Holders, amounts and transaction IDs are
+ * placeholders. The expected roots come from core's merkleRoot, never from ledger.ts.
+ */
+const FIXTURES = join(import.meta.dirname, "../../../../packages/core/test/fixtures/mainnet/pd-20792");
+const fixture = (f: string) => readFileSync(join(FIXTURES, f), "utf8");
+const SNAPSHOT_20792 = buildSnapshot(fixture("network-stake.json"), [
+  fixture("network-nodes-1.json"),
+  fixture("network-nodes-2.json"),
+]);
+const SHA_20793 = "1419e9f84e08ae7a72a4361a343e703b368eed39dfc09c172fe7d989703692cf";
+const digestOf = (p: number): string =>
+  p === 20792
+    ? SHA_20792
+    : p === 20793
+      ? SHA_20793
+      : createHash("sha256").update(`constructed archive digest ${p}`).digest("hex");
+const at = (pd: number) => new Date((pd + 1) * 86_400_000);
+const snapshotMsg = (pd: number, sha = digestOf(pd)) =>
+  snapshotLedgerMessage({ ...SNAPSHOT_20792, period: pd }, sha, "public-mainnet", at(pd));
+
+const HOLDER = "0.0.10223690";
+const SALT = "constructed-ledger-salt";
+const TX = (n: number) => `0.0.5005-${1796428800 + n}-000000001`;
+
+/** An assessment of pd 20792..20793 (two periods at 2,401 → 4,967 on 1,000,000 HBAR). */
+function assessment(forfeit: bigint) {
+  const periods = [20792, 20793].map((period) => ({
+    period,
+    stakeHbar: 1_000_000n,
+    rateNew: 4_967n,
+    rateOld: 2_401n,
+  }));
+  return assessFee(periods, { ...DEFAULT_FEE_TERMS, firstPeriod: 20792 }, forfeit);
+}
+
+function feeMsg(holder: string, basis: string[], forfeit = 0n) {
+  return feeAssessedLedgerMessage(holder, assessment(forfeit), basis, 20793, at(20794));
+}
+
+function records(messages: LedgerMessage[]) {
+  return messages.map((m, i) => rec(i + 1, m));
+}
+
+describe("fee basis windows", () => {
+  it("tries pdFrom+1..pdTo+1 and pdFrom..pdTo+1 when nothing was netted, only the latter otherwise", () => {
+    const zero = feeMsg(HOLDER, [SHA_20792]);
+    expect([zero.pdFrom, zero.pdTo]).toEqual([20792, 20793]);
+    expect(feeBasisWindows(zero)).toEqual([
+      { kind: "later", from: 20793, to: 20794 },
+      { kind: "first", from: 20792, to: 20794 },
+    ]);
+    expect(feeBasisWindows(feeMsg(HOLDER, [SHA_20792], 24_010_000n))).toEqual([
+      { kind: "first", from: 20792, to: 20794 },
+    ]);
+  });
+});
+
+describe("checkFeeBases", () => {
+  const snaps = [20791, 20792, 20793, 20794].map((p) => snapshotMsg(p));
+  const firstRoot = () => merkleRoot([20792, 20793, 20794].map(digestOf));
+  const laterRoot = () => merkleRoot([20793, 20794].map(digestOf));
+
+  it("matches a first assessment that nets the switch day, rebuilt from the topic's snapshots", async () => {
+    const fee = feeMsg(HOLDER, [await firstRoot()], 24_010_000n);
+    const [check] = await checkFeeBases(replayLedger(records([...snaps, fee])).entries);
+    expect(check).toMatchObject({
+      sequence: 5,
+      id: "fee_assessed:0.0.10223690:2026-12",
+      status: "match",
+      published: await firstRoot(),
+      matched: { kind: "first", from: 20792, to: 20794, missing: [] },
+      missing: [],
+    });
+    expect(check?.detail).toBe("rebuilt from the 3 snapshot digest(s) of periods 20792–20794");
+  });
+
+  it("matches either window when nothing was netted, and names the one that matched", async () => {
+    const later = feeMsg(HOLDER, [await laterRoot()]);
+    const first = feeMsg(HOLDER, [await firstRoot()]);
+    const checks = await checkFeeBases(
+      replayLedger(records([...snaps, later, { ...first, id: "fee_assessed:other" }])).entries,
+    );
+    expect(checks.map((c) => [c.status, c.matched?.kind])).toEqual([
+      ["match", "later"],
+      ["match", "first"],
+    ]);
+  });
+
+  it("treats a single digest as its own root", async () => {
+    const one = feeAssessedLedgerMessage(
+      HOLDER,
+      assessFee([{ period: 20792, stakeHbar: 1n, rateNew: 4_967n, rateOld: 0n }], {
+        ...DEFAULT_FEE_TERMS,
+        firstPeriod: 20792,
+      }),
+      [SHA_20793],
+      20792,
+      at(20793),
+    );
+    expect(await merkleRoot([SHA_20793])).toBe(SHA_20793);
+    const [check] = await checkFeeBases(replayLedger(records([...snaps, one])).entries);
+    expect(check).toMatchObject({ status: "match", matched: { kind: "later", from: 20793, to: 20793 } });
+  });
+
+  it("reports a mismatch when no window gives the published root", async () => {
+    // The right digests in the wrong order, and a later-window root on a message that netted a forfeit.
+    const reversed = feeMsg(HOLDER, [await merkleRoot([20794, 20793, 20792].map(digestOf))]);
+    const netted = { ...feeMsg(HOLDER, [await laterRoot()], 24_010_000n), id: "fee_assessed:netted" };
+    const checks = await checkFeeBases(replayLedger(records([...snaps, reversed, netted])).entries);
+    expect(checks.map((c) => c.status)).toEqual(["mismatch", "mismatch"]);
+    expect(checks[0]?.windows.map((w) => w.root)).toEqual([await laterRoot(), await firstRoot()]);
+    expect(checks[1]?.windows).toHaveLength(1);
+    expect(checks[1]?.detail).toContain("periods 20792–20794 give");
+  });
+
+  it("uses the first snapshot of a period and ignores a later conflicting one", async () => {
+    const fee = feeMsg(HOLDER, [await firstRoot()], 24_010_000n);
+    const forged = { ...snapshotMsg(20793, "f".repeat(64)), id: "snapshot:20793:again" };
+    const [check] = await checkFeeBases(replayLedger(records([...snaps, forged, fee])).entries);
+    expect(check?.status).toBe("match");
+  });
+
+  it("reports the missing periods when a snapshot is not on the topic", async () => {
+    const without = snaps.filter((s) => s.pd !== 20794);
+    const fee = feeMsg(HOLDER, [await firstRoot()]);
+    const [check] = await checkFeeBases(replayLedger(records([...without, fee])).entries);
+    expect(check).toMatchObject({ status: "missing", missing: [20794], matched: null });
+    expect(check?.detail).toBe(
+      "the topic has no snapshot for period(s) 20794, so the root cannot be rebuilt",
+    );
+
+    // pdFrom's snapshot only decides the first window: the later one is complete but does not match.
+    const noFirst = snaps.filter((s) => s.pd !== 20792);
+    const [c2] = await checkFeeBases(replayLedger(records([...noFirst, fee])).entries);
+    expect(c2).toMatchObject({ status: "missing", missing: [20792] });
+  });
+
+  it("refuses a basis that is not exactly one root", async () => {
+    const two = feeMsg(HOLDER, [SHA_20792, SHA_20793]);
+    const [check] = await checkFeeBases(replayLedger(records([...snaps, two])).entries);
+    expect(check).toMatchObject({ status: "malformed", published: null, windows: [] });
+    expect(check?.detail).toBe("the basis carries 2 hashes; it should carry one Merkle root");
+  });
+
+  it("checks a hashed holder's fee without resolving the holder", async () => {
+    const hashed = await ledgerHolder(HOLDER, SALT, true);
+    expect(hashed).toMatch(/^h:[0-9a-f]{32}$/);
+    const [check] = await checkFeeBases(
+      replayLedger(records([...snaps, feeMsg(hashed, [await firstRoot()])])).entries,
+    );
+    expect(check).toMatchObject({ holder: hashed, status: "match" });
+  });
+});
+
+describe("hashed holders", () => {
+  it("shows a left-out transaction ID as not published", async () => {
+    const hashed = await ledgerHolder(HOLDER, SALT, true);
+    const move = moveExecutedLedgerMessage(
+      { holder: hashed, from: 8, to: 21, tx: `${HOLDER}-1796428900-000000001`, dec: "decision:20792:x" },
+      20792,
+      at(20792),
+    );
+    expect(move.tx).toBeUndefined();
+    expect(describeLedgerMessage(move)).toBe(`${hashed}: node 8 → 21, tx not published (hashed holder)`);
+    expect(describeLedgerMessage(move)).not.toContain(HOLDER);
+    expect(txText(hashed, undefined)).toBe("not published (hashed holder)");
+    expect(txText(HOLDER, undefined)).toBe("not published");
+    expect(txText(HOLDER, TX(1))).toBe(TX(1));
+  });
+});
+
+describe("ledgerSections", () => {
+  function proposal(accountId: string): Proposal {
+    return {
+      clientId: `client-${accountId}`,
+      accountId,
+      fromNode: 8,
+      fromRemoved: false,
+      toNode: 21,
+      stake: 100_000_000_000_000n,
+      rateOld: 2_401n,
+      rateNew: 4_967n,
+      projectedDailyGain: 2_566_000_000n,
+      forfeit: 2_401_000_000n,
+      breakevenDays: 1n,
+      algoVersion: "wf-v1.0.0",
+      snapshotHash: SHA_20792,
+      period: 20792,
+    };
+  }
+
+  it("groups every message type and attributes refunds to the assessment", async () => {
+    const decisions = ["0.0.1001", "0.0.1002", "0.0.1003"].map((a) =>
+      decisionLedgerMessage(proposal(a), at(20791)),
+    );
+    const set = await decisionSetLedgerMessage(decisions, 20792, at(20791));
+    const fee = feeMsg(HOLDER, [await merkleRoot([SHA_20792])]);
+    const collected = feeCollectedLedgerMessage(HOLDER, 5_000n, TX(2), fee.id, 20794, at(20794));
+    const refund = correctionLedgerMessage(collected.id, "wrong basis", TX(3), 20795, at(20795), 1_500n);
+    const noMoney = correctionLedgerMessage(fee.id, "typo", TX(4), 20795, at(20795));
+    const messages: LedgerMessage[] = [
+      // One decision published on its own, re-dated to 20791 for a second day.
+      { ...decisionLedgerMessage(proposal("0.0.1004"), at(20790)), pd: 20791, id: "decision:20791:0.0.1004" },
+      set,
+      payoutTriggerLedgerMessage(HOLDER, TX(5), "pre_assessment", 20793, at(20793)),
+      allowanceLedgerMessage(HOLDER, 10_000_000_000n, "granted", TX(6), 20791, at(20791)),
+      allowanceLedgerMessage(HOLDER, 0n, "revoked", TX(7), 20796, at(20796)),
+      fee,
+      collected,
+      collected, // a repeat is not counted again
+      refund,
+      noMoney,
+    ];
+    const s = ledgerSections(replayLedger(records(messages)).entries);
+    expect(s.decisionDays.map((d) => [d.period, d.individual, d.sets.map((x) => x.message.count)])).toEqual([
+      [20791, 1, []],
+      [20792, 0, [3]],
+    ]);
+    expect(s.payoutTriggers.map((p) => p.message.reason)).toEqual(["pre_assessment"]);
+    expect(s.allowances.map((a) => [a.message.state, a.message.cap])).toEqual([
+      ["granted", "10000000000"],
+      ["revoked", "0"],
+    ]);
+    expect(s.collections.map((c) => c.sequence)).toEqual([7]);
+    expect(s.corrections.map((c) => c.sequence)).toEqual([9, 10]);
+    expect(s.fees).toHaveLength(1);
+    expect(s.fees[0]).toMatchObject({ sequence: 6, collected: 5_000n, refunded: 1_500n });
+    expect(describeLedgerMessage(refund)).toBe(
+      `corrects ${collected.id}: wrong basis, refund 0.000015 HBAR, refund tx ${TX(3)}`,
+    );
+    expect(describeLedgerMessage(noMoney)).toContain("no refund amount");
   });
 });
