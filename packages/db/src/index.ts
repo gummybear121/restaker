@@ -12,3 +12,6 @@ export * from "./shadow-store.ts";
 export * from "./metrics-store.ts";
 export * from "./allowance-store.ts";
 export * from "./proposal-source.ts";
+export * from "./holder-reads.ts";
+export * from "./holder-alerts-store.ts";
+export { migrateDatabase } from "./migrate.ts";

@@ -228,20 +228,33 @@ export const clients = pgTable("clients", {
   /** Holder chose to appear in the public ledger as a salted hash instead of the account ID. */
   optHashInLedger: boolean("opt_hash_in_ledger").notNull().default(true),
   status: clientStatus("status").notNull().default("onboarding"),
+  /**
+   * What the agent may still pull under the allowance (the mirror's `amount`), as the hourly allowance
+   * watcher last read it: written on every observation, 0 when the mirror lists none. Null when the
+   * watcher never read it. allowance_cap is the approved amount; this is what is left of it.
+   */
+  allowanceRemaining: tinybar("allowance_remaining"),
+  /** When the watcher last read the allowance (the run time). */
+  allowanceSeenAt: ts("allowance_seen_at"),
 });
 
-export const consents = pgTable("consents", {
-  id: bigserial("id", { mode: "bigint" }).primaryKey(),
-  accountId: text("account_id")
-    .notNull()
-    .references(() => clients.accountId),
-  termsVersion: text("terms_version").notNull(),
-  disclosureHash: sha256("disclosure_hash").notNull(),
-  residencyDeclared: text("residency_declared").notNull(),
-  ipCountry: text("ip_country"),
-  signedChallenge: text("signed_challenge").notNull(),
-  ts: ts("ts").notNull(),
-});
+export const consents = pgTable(
+  "consents",
+  {
+    id: bigserial("id", { mode: "bigint" }).primaryKey(),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => clients.accountId),
+    termsVersion: text("terms_version").notNull(),
+    disclosureHash: sha256("disclosure_hash").notNull(),
+    residencyDeclared: text("residency_declared").notNull(),
+    ipCountry: text("ip_country"),
+    signedChallenge: text("signed_challenge").notNull(),
+    ts: ts("ts").notNull(),
+  },
+  // The latest consent of one account (holder-reads.ts clientByAccount).
+  (t) => [index("consents_account_ts_idx").on(t.accountId, t.ts)],
+);
 
 // ── Proposals and execution ────────────────────────────────────────────────
 
@@ -271,6 +284,8 @@ export const proposals = pgTable(
     uniqueIndex("proposals_one_open_per_account_uq")
       .on(t.accountId)
       .where(sql`${t.state} = 'open'`),
+    // One account's proposals, newest period first (holder-reads.ts).
+    index("proposals_account_pd_idx").on(t.accountId, t.pd),
   ],
 );
 
@@ -321,6 +336,8 @@ export const feeAssessments = pgTable(
   (t) => [
     check("fee_assessments_fee_nonneg", sql`${t.fee} >= 0`),
     check("fee_assessments_range", sql`${t.pdFrom} <= ${t.pdTo}`),
+    // One account's assessments, newest first (holder-reads.ts).
+    index("fee_assessments_account_pd_to_idx").on(t.accountId, t.pdTo),
   ],
 );
 
@@ -380,6 +397,47 @@ export const notifications = pgTable("notifications", {
   sentAt: ts("sent_at"),
   state: text("state").notNull(),
 });
+
+// ── Holder alerts ──────────────────────────────────────────────────────────
+
+/**
+ * Per holder, the packages/core HolderAlertState the last holder-alerts run returned (JSON-safe), to
+ * pass back as the next run's baseline. `pd` is the state's period; it only moves forward
+ * (holder-alerts-store.ts saveHolderAlertState).
+ */
+export const holderAlertState = pgTable("holder_alert_state", {
+  accountId: text("account_id")
+    .primaryKey()
+    .references(() => clients.accountId),
+  pd: pd().notNull(),
+  state: jsonb("state").notNull(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/**
+ * Holder alerts emitted by the daily run (packages/core holderAlerts), stored, not delivered. One per
+ * (account, kind, period): a re-run writes nothing new. `payload` is the whole alert, bigints encoded
+ * losslessly (holder-alerts-store.ts).
+ */
+export const holderAlertRecords = pgTable(
+  "holder_alerts",
+  {
+    id: bigserial("id", { mode: "bigint" }).primaryKey(),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => clients.accountId),
+    kind: text("kind").notNull(),
+    severity: text("severity").notNull(),
+    pd: pd().notNull(),
+    payload: jsonb("payload").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    acknowledgedAt: ts("acknowledged_at"),
+  },
+  (t) => [
+    uniqueIndex("holder_alerts_account_kind_pd_uq").on(t.accountId, t.kind, t.pd),
+    index("holder_alerts_account_pd_idx").on(t.accountId, t.pd),
+  ],
+);
 
 // ── HCS ledger and audit ───────────────────────────────────────────────────
 

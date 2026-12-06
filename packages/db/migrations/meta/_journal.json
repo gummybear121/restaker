@@ -29,6 +29,13 @@
       "when": 1796540709920,
       "tag": "0003_node_events_ops",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796548252769,
+      "tag": "0004_holder_reads_alerts",
+      "breakpoints": true
     }
   ]
 }

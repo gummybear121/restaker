@@ -51,6 +51,7 @@ describe("db schema", () => {
       ["network_snapshots", "unreserved"],
       ["account_scans", "balance"],
       ["clients", "allowance_cap"],
+      ["clients", "allowance_remaining"],
       ["proposals", "stake"],
       ["proposals", "gain_day"],
       ["fee_assessments", "extra"],
@@ -75,5 +76,17 @@ describe("db schema", () => {
     expect(byName.get("fee_collections")?.primaryKeys[0]?.columns.map((c) => c.name)).toEqual([
       "assessment_id",
     ]);
+  });
+
+  it("indexes the holder dashboard's per-account reads and stores alerts once per account, kind and period", () => {
+    const indexes = (t: string) => byName.get(t)?.indexes.map((i) => i.config.name) ?? [];
+    expect(indexes("proposals")).toContain("proposals_account_pd_idx");
+    expect(indexes("fee_assessments")).toContain("fee_assessments_account_pd_to_idx");
+    expect(indexes("consents")).toContain("consents_account_ts_idx");
+    expect(indexes("holder_alerts")).toEqual([
+      "holder_alerts_account_kind_pd_uq",
+      "holder_alerts_account_pd_idx",
+    ]);
+    expect(byName.get("holder_alert_state")?.columns.find((c) => c.primary)?.name).toBe("account_id");
   });
 });
