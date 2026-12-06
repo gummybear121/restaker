@@ -19,7 +19,10 @@ import {
 } from "@restaker/db";
 import {
   awsKms,
+  confirmFeePull,
   confirmPayoutTrigger,
+  fetchCryptoAllowance,
+  findFeeInvoicePayment,
   fetchAccount,
   fetchNetworkNodes,
   PAYOUT_TRIGGER_METHODS,
@@ -42,6 +45,14 @@ import { formatCheck, runCheck } from "./jobs/check.ts";
 import { runAccountCrawl } from "./jobs/crawl-accounts.ts";
 import { accountIdHolderRef, dbReconcileStore, runReconcile, saltedHolderRef } from "./jobs/reconcile.ts";
 import { runReserveMonitor } from "./jobs/reserve-monitor.ts";
+import {
+  archiveSnapshotSource,
+  dbFeeEngineStore,
+  type FeeEngineReport,
+  mirrorAccountSource as feeMirrorAccountSource,
+  mirrorBalanceSource,
+  runFeeEngine,
+} from "./jobs/fee-engine.ts";
 import { dbNodeEventStore, formatNodeEventsSummary, runNodeEventsJob } from "./jobs/node-events.ts";
 import { attention, buildOpsView, formatOpsView, opsViewJson } from "./jobs/ops-view.ts";
 import { dbScanSource, runSegmentStats, SegmentStatsError } from "./jobs/segment-stats.ts";
@@ -85,7 +96,8 @@ const USAGE = `restaker-agent <command>
 
   snapshot [--period N] [--wait-until ISO]   archive one period's snapshot (default: today UTC)
   verify                                     re-hash every archived period and list gaps
-  daemon                                     capture today if missing, then every day at 00:00:20 UTC
+  daemon                                     capture today if missing, then every day at 00:00:20 UTC, and run the
+                                             Section 4.5 schedule (reconcile hourly, proposals, payouts, fees, reserve)
   check <0.0.x>                              read-only check of one account against today's snapshot
   report                                     R self-check, golden node rates and V10 over the archive
   ramp [--source NAME] [--path P] [--first-index N] [--steps 10,20,30,40,50] [--step-seconds 10] [--out FILE]
@@ -96,6 +108,9 @@ const USAGE = `restaker-agent <command>
                                              RESTAKER_NETWORK picks the mirror, default testnet; LEDGER_HOLDER_SALT hashes
                                              opted-in holders)
   reserve-monitor                            0.0.800 b, drain and projected 85M dates (base/stress); exit 1 on alert
+  fee-engine [--execute] [--assess-only]     assess last month and publish fee_assessed; testnet also pulls (mainnet:
+                                             shadow, never signs). Dry run unless --execute (DATABASE_URL, AGENT_ACCOUNT_ID;
+                                             pulls also KMS_OPERATOR_KEY_ID)
   node-events [--period N] [--no-mirror]     store node events and open leaving suggestions for review (DATABASE_URL)
   leaving [list [--all] | confirm|reject|clear <node> --reason TEXT --actor NAME]
                                              review leaving flags; only a confirmed flag excludes a node
@@ -318,9 +333,65 @@ function daemonJobs(
     jobs.payoutKeeper = () => keeper.run();
     jobs.preAssessment = () => keeper.run(true);
   }
-  // HOOK (fee engine): jobs.assessFees (1st 02:00) and jobs.collectFees (1st 03:00) are wired here once
-  // apps/agent/src/jobs/fee-engine.ts lands. crawlAccounts (Sunday 02:00) stays manual for now.
+  // Fee engine: assess at 02:00 on the 1st, collect at 03:00 (testnet only; mainnet stays shadow).
+  // Dry run unless FEE_ENGINE_EXECUTE=1. crawlAccounts (Sunday 02:00) stays manual for now.
+  const fees = feeEngineFor(config, log, db, archive, process.env["FEE_ENGINE_EXECUTE"] === "1");
+  if (fees) {
+    const summarise = (r: FeeEngineReport) => {
+      if (r.problems.length > 0) log.warn({ problems: r.problems }, "fee-engine problems");
+      return r;
+    };
+    jobs.assessFees = async () => summarise(await fees.run(false));
+    jobs.collectFees = async () => summarise(await fees.run(true));
+  }
   return jobs;
+}
+
+/**
+ * The fee engine as the `fee-engine` case builds it, or undefined without AGENT_ACCOUNT_ID. Collection
+ * (testnet only; mainnet is shadow) also needs KMS_OPERATOR_KEY_ID. Dry run unless `execute`.
+ */
+function feeEngineFor(
+  config: ReturnType<typeof loadConfig>,
+  log: Logger,
+  db: Db,
+  archive: FileArchive,
+  execute: boolean,
+): { run: (collect: boolean) => Promise<FeeEngineReport>; close: () => void } | undefined {
+  const { agentAccountId, ledger } = config;
+  if (!agentAccountId) return undefined;
+  const network = ledger.network;
+  const mirror = mirrorForNetwork(log, config, network);
+  const salt = process.env["LEDGER_HOLDER_SALT"];
+  const keyId = ledger.kmsOperatorKeyId;
+  const sender = network === "testnet" && keyId ? sdkSender("testnet") : undefined;
+  return {
+    run: async (collect) =>
+      runFeeEngine(
+        {
+          store: dbFeeEngineStore(db),
+          snapshots: archiveSnapshotSource(archive),
+          balanceAt: mirrorBalanceSource(mirror),
+          account: feeMirrorAccountSource(mirror),
+          allowance: (owner, spender) => fetchCryptoAllowance(mirror, owner, spender),
+          holderRef: salt ? saltedHolderRef(salt) : accountIdHolderRef,
+          agent: agentAccountId,
+          ...(collect && sender && keyId
+            ? {
+                collect: {
+                  signer: await kmsSigner(awsKms(ledger.awsRegion), keyId),
+                  submitNodeAccountId: LEDGER_SUBMIT_NODE,
+                  send: (bytes: Uint8Array) => sender.send(bytes),
+                  confirm: (tx, expect) => confirmFeePull(mirror, tx, expect),
+                  invoicePayment: (expect, from) => findFeeInvoicePayment(mirror, expect, from),
+                },
+              }
+            : {}),
+        },
+        { now: new Date(), network, dryRun: !execute, confirmAfterMs: 15_000 },
+      ),
+    close: () => sender?.close(),
+  };
 }
 
 function buildMirror(log: Logger, sources: ReturnType<typeof loadConfig>["mirrorSources"]): Mirror {
@@ -733,6 +804,27 @@ export async function main(argv: string[]): Promise<number> {
         );
         return attention(view).length > 0 ? 1 : 0;
       } finally {
+        await conn.close();
+      }
+    }
+    case "fee-engine": {
+      const { values } = parseArgs({
+        args: rest,
+        options: { execute: { type: "boolean" }, "assess-only": { type: "boolean" } },
+      });
+      if (!config.databaseUrl || !config.agentAccountId) {
+        process.stderr.write("fee-engine needs DATABASE_URL and AGENT_ACCOUNT_ID\n");
+        return 64;
+      }
+      const conn = createDb(config.databaseUrl);
+      const fees = feeEngineFor(config, log, conn.db, archive, values.execute === true);
+      try {
+        if (!fees) return 64;
+        const report = await fees.run(!values["assess-only"]);
+        log[report.problems.length > 0 ? "warn" : "info"](report, "fee-engine");
+        return report.problems.length > 0 ? 1 : 0;
+      } finally {
+        fees?.close();
         await conn.close();
       }
     }
