@@ -22,6 +22,13 @@
       "when": 1796539812638,
       "tag": "0002_operator_controls",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796540709920,
+      "tag": "0003_node_events_ops",
+      "breakpoints": true
     }
   ]
 }

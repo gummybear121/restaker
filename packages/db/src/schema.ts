@@ -140,6 +140,11 @@ export const nodes = pgTable("nodes", {
     .default(sql`'{}'::text[]`),
 });
 
+/**
+ * Node lifecycle events (Phase 2 task I), written by the node-events job (ops-store.ts recordNodeEvents).
+ * `event_key` makes the writes idempotent: `archive:<pd>:<node>:<signal>` for a snapshot diff,
+ * `mirror:<consensus_timestamp>` for a NODECREATE/NODEUPDATE/NODEDELETE transaction.
+ */
 export const nodeEvents = pgTable(
   "node_events",
   {
@@ -149,8 +154,54 @@ export const nodeEvents = pgTable(
     sourceUrl: text("source_url"),
     confirmedBy: text("confirmed_by"),
     confirmedAt: ts("confirmed_at"),
+    /** Snapshot diff: the period the change is first visible in. Mirror: the transaction's period. */
+    pd: pd(),
+    /** "archive" (snapshot diff), "mirror" (transaction feed) or "operator". */
+    source: text("source").notNull().default("archive"),
+    /** Node fields that changed (snapshot field names, or the transaction body's field names). */
+    fields: text("fields")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    detail: jsonb("detail"),
+    eventKey: text("event_key"),
+    observedAt: ts("observed_at").notNull().defaultNow(),
   },
-  (t) => [index("node_events_node_idx").on(t.nodeId)],
+  (t) => [index("node_events_node_idx").on(t.nodeId), uniqueIndex("node_events_event_key_uq").on(t.eventKey)],
+);
+
+/**
+ * Suggested node flags (Phase 2 task J1): the node-events job (or announcement triage) suggests, an
+ * operator confirms or rejects. A suggestion is never a flag: only confirmLeaving writes 'leaving' into
+ * nodes.flags, which is what the allocator reads. One suggestion per event (event_id unique).
+ */
+export const nodeFlagSuggestions = pgTable(
+  "node_flag_suggestions",
+  {
+    id: bigserial("id", { mode: "bigint" }).primaryKey(),
+    nodeId: integer("node_id").notNull(),
+    flag: text("flag").notNull().default("leaving"),
+    eventId: bigint("event_id", { mode: "bigint" }).references(() => nodeEvents.id),
+    reason: text("reason").notNull(),
+    source: text("source").notNull(),
+    suggestedAt: ts("suggested_at").notNull(),
+    state: text("state").notNull().default("open"),
+    reviewedBy: text("reviewed_by"),
+    reviewedAt: ts("reviewed_at"),
+    reviewReason: text("review_reason"),
+  },
+  (t) => [
+    uniqueIndex("node_flag_suggestions_event_uq").on(t.eventId),
+    index("node_flag_suggestions_open_idx")
+      .on(t.nodeId)
+      .where(sql`${t.state} = 'open'`),
+    check("node_flag_suggestions_flag", sql`${t.flag} IN ('leaving')`),
+    check("node_flag_suggestions_state", sql`${t.state} IN ('open', 'confirmed', 'rejected')`),
+    check(
+      "node_flag_suggestions_review",
+      sql`(${t.state} = 'open') = (${t.reviewedBy} IS NULL AND ${t.reviewedAt} IS NULL)`,
+    ),
+  ],
 );
 
 export const accountScans = pgTable(
@@ -340,6 +391,9 @@ export const ledgerOutbox = pgTable("ledger_outbox", {
   topicSeq: bigint("topic_seq", { mode: "bigint" }),
   runningHash: text("running_hash"),
   submittedTx: text("submitted_tx"),
+  /** When the row was queued (the operator console's oldest-pending age). Rows from before migration
+   * 0003 carry the migration time. */
+  queuedAt: ts("queued_at").defaultNow(),
 });
 
 // ── Operator console ───────────────────────────────────────────────────────
