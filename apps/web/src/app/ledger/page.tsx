@@ -46,7 +46,7 @@ export default function LedgerPage({ searchParams }: Props) {
         </section>
       )}
       {choice.kind === "invalid" && (
-        <p className="error">
+        <p className="error" role="alert">
           &quot;{choice.value}&quot; is not a topic ID. Use the 0.0.x form, for example 0.0.1234.
         </p>
       )}
@@ -61,6 +61,9 @@ export default function LedgerPage({ searchParams }: Props) {
               name="topic"
               defaultValue={choice.kind === "topic" ? choice.topicId : ""}
               placeholder="0.0.1234"
+              autoComplete="off"
+              spellCheck={false}
+              title="The 0.0.x form, for example 0.0.1234"
               required
               pattern="0\.0\.[1-9][0-9]{0,18}"
             />
@@ -107,8 +110,17 @@ function Replay({ topicId }: { topicId: string }) {
   );
 
   if (load.state === "loading")
-    return <p className="muted">Reading topic {topicLink} from the mainnet mirror…</p>;
-  if (load.state === "error") return <p className="error">{load.message}</p>;
+    return (
+      <p className="muted" role="status">
+        Reading topic {topicLink} from the mainnet mirror…
+      </p>
+    );
+  if (load.state === "error")
+    return (
+      <p className="error" role="alert">
+        {load.message}
+      </p>
+    );
 
   const r = load.replay;
   const t = r.total;
@@ -168,11 +180,16 @@ function Replay({ topicId }: { topicId: string }) {
           <h2>Costs by kind</h2>
           <div className="table-wrap">
             <table>
+              <caption className="visually-hidden">On-chain and off-chain costs by kind</caption>
               <thead>
                 <tr>
-                  <th>Kind</th>
-                  <th className="num">HBAR</th>
-                  <th className="num">USD (off-chain)</th>
+                  <th scope="col">Kind</th>
+                  <th scope="col" className="num">
+                    HBAR
+                  </th>
+                  <th scope="col" className="num">
+                    USD (off-chain)
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -194,16 +211,31 @@ function Replay({ topicId }: { topicId: string }) {
           <h2>By staking period</h2>
           <div className="table-wrap">
             <table>
+              <caption className="visually-hidden">Books by staking period</caption>
               <thead>
                 <tr>
-                  <th>Period</th>
-                  <th className="num">Capital in</th>
-                  <th className="num">Costs (HBAR)</th>
-                  <th className="num">Costs (USD)</th>
-                  <th className="num">Fees assessed</th>
-                  <th className="num">Fees collected</th>
-                  <th className="num">Net</th>
-                  <th className="num">Net to date</th>
+                  <th scope="col">Period</th>
+                  <th scope="col" className="num">
+                    Capital in
+                  </th>
+                  <th scope="col" className="num">
+                    Costs (HBAR)
+                  </th>
+                  <th scope="col" className="num">
+                    Costs (USD)
+                  </th>
+                  <th scope="col" className="num">
+                    Fees assessed
+                  </th>
+                  <th scope="col" className="num">
+                    Fees collected
+                  </th>
+                  <th scope="col" className="num">
+                    Net
+                  </th>
+                  <th scope="col" className="num">
+                    Net to date
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -233,15 +265,26 @@ function Replay({ topicId }: { topicId: string }) {
           <h2>Published daily P&amp;L against the replay</h2>
           <div className="table-wrap">
             <table>
+              <caption className="visually-hidden">Published daily P&amp;L against the replay</caption>
               <thead>
                 <tr>
-                  <th>Period</th>
-                  <th className="num">Seq</th>
-                  <th className="num">Revenue, published</th>
-                  <th className="num">Revenue, replay</th>
-                  <th className="num">Cost, published</th>
-                  <th className="num">Cost, replay</th>
-                  <th>Check</th>
+                  <th scope="col">Period</th>
+                  <th scope="col" className="num">
+                    Seq
+                  </th>
+                  <th scope="col" className="num">
+                    Revenue, published
+                  </th>
+                  <th scope="col" className="num">
+                    Revenue, replay
+                  </th>
+                  <th scope="col" className="num">
+                    Cost, published
+                  </th>
+                  <th scope="col" className="num">
+                    Cost, replay
+                  </th>
+                  <th scope="col">Check</th>
                 </tr>
               </thead>
               <tbody>
@@ -275,11 +318,14 @@ function Replay({ topicId }: { topicId: string }) {
           {r.rejected.length > 0 && (
             <div className="table-wrap">
               <table>
+                <caption className="visually-hidden">Rejected messages</caption>
                 <thead>
                   <tr>
-                    <th className="num">Seq</th>
-                    <th>Rejected because</th>
-                    <th>Content</th>
+                    <th scope="col" className="num">
+                      Seq
+                    </th>
+                    <th scope="col">Rejected because</th>
+                    <th scope="col">Content</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -326,13 +372,18 @@ function Replay({ topicId }: { topicId: string }) {
       ) : (
         <div className="table-wrap">
           <table>
+            <caption className="visually-hidden">Every valid message on the topic</caption>
             <thead>
               <tr>
-                <th className="num">Seq</th>
-                <th>Consensus time (UTC)</th>
-                <th>Type</th>
-                <th className="num">Period</th>
-                <th>Content</th>
+                <th scope="col" className="num">
+                  Seq
+                </th>
+                <th scope="col">Consensus time (UTC)</th>
+                <th scope="col">Type</th>
+                <th scope="col" className="num">
+                  Period
+                </th>
+                <th scope="col">Content</th>
               </tr>
             </thead>
             <tbody>

@@ -162,7 +162,11 @@ export function ConsentStep({ accountId, recorded, onRecorded }: Props) {
           ))}
         </select>
       </label>
-      {blocked && <p className="error">{blocked}</p>}
+      {blocked && (
+        <p className="error" role="alert">
+          {blocked}
+        </p>
+      )}
 
       <fieldset>
         <legend>Is this account secured by a Ledger?</legend>
@@ -200,11 +204,23 @@ export function ConsentStep({ accountId, recorded, onRecorded }: Props) {
         this browser tab.
       </p>
 
-      <button type="submit" disabled={busy || missing.length > 0 || blocked !== null}>
+      <button
+        type="submit"
+        disabled={busy || missing.length > 0 || blocked !== null}
+        aria-describedby={missing.length > 0 ? "consent-missing" : undefined}
+      >
         {busy ? "Working…" : "Record consent"}
       </button>
-      {missing.length > 0 && <p className="muted small">To continue: {missing.join(", ")}.</p>}
-      {error && <p className="error">{error}</p>}
+      {missing.length > 0 && (
+        <p id="consent-missing" className="muted small">
+          To continue: {missing.join(", ")}.
+        </p>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
     </form>
   );
 }

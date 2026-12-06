@@ -18,13 +18,15 @@ export default async function Home() {
         rewarded stake. Past that the rate is diluted, and a node that was removed pays nothing at all. Paste
         an account ID to see what it earns and what it could earn.
       </p>
-      <section className="panel">
+      <section className="panel" aria-label="Check an account">
         <CheckForm />
       </section>
 
       <h2 id="nodes">Node health</h2>
       {!nodes.ok ? (
-        <p className="error">{nodes.message}</p>
+        <p className="error" role="alert">
+          {nodes.message}
+        </p>
       ) : (
         <>
           <p>
@@ -33,15 +35,26 @@ export default async function Home() {
           </p>
           <div className="table-wrap">
             <table>
+              <caption className="visually-hidden">
+                Every live mainnet node: rate, rewarded stake, fill and room for new stake
+              </caption>
               <thead>
                 <tr>
-                  <th>Node</th>
-                  <th>Account</th>
-                  <th className="num">Rate (APR)</th>
-                  <th className="num">Rewarded stake (HBAR)</th>
-                  <th className="num">Fill</th>
-                  <th className="num">Room (HBAR)</th>
-                  <th>Flags</th>
+                  <th scope="col">Node</th>
+                  <th scope="col">Account</th>
+                  <th scope="col" className="num">
+                    Rate (APR)
+                  </th>
+                  <th scope="col" className="num">
+                    Rewarded stake (HBAR)
+                  </th>
+                  <th scope="col" className="num">
+                    Fill
+                  </th>
+                  <th scope="col" className="num">
+                    Room (HBAR)
+                  </th>
+                  <th scope="col">Flags</th>
                 </tr>
               </thead>
               <tbody>

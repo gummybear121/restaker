@@ -70,13 +70,18 @@ export function MoveStep({ accountId, targets, ledger, residence }: Props) {
       )}
       <div className="table-wrap">
         <table>
+          <caption className="visually-hidden">Nodes with room for the whole stake: pick one</caption>
           <thead>
             <tr>
-              <th>Pick</th>
-              <th>Node</th>
-              <th>Account</th>
-              <th className="num">Fill</th>
-              <th className="num">Room (HBAR)</th>
+              <th scope="col">Pick</th>
+              <th scope="col">Node</th>
+              <th scope="col">Account</th>
+              <th scope="col" className="num">
+                Fill
+              </th>
+              <th scope="col" className="num">
+                Room (HBAR)
+              </th>
             </tr>
           </thead>
           <tbody>

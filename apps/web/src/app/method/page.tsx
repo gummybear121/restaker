@@ -101,14 +101,25 @@ export default function Method() {
       </p>
       <div className="table-wrap">
         <table>
+          <caption className="visually-hidden">
+            What the rule says for 1,000,000 HBAR staked to each example node
+          </caption>
           <thead>
             <tr>
-              <th>Staked to</th>
-              <th className="num">Rate (APR)</th>
-              <th className="num">Gain per day</th>
-              <th className="num">Switch-day cost</th>
-              <th className="num">Break-even</th>
-              <th>Rule says</th>
+              <th scope="col">Staked to</th>
+              <th scope="col" className="num">
+                Rate (APR)
+              </th>
+              <th scope="col" className="num">
+                Gain per day
+              </th>
+              <th scope="col" className="num">
+                Switch-day cost
+              </th>
+              <th scope="col" className="num">
+                Break-even
+              </th>
+              <th scope="col">Rule says</th>
             </tr>
           </thead>
           <tbody>

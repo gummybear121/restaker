@@ -34,7 +34,11 @@ export default async function Onboarding({ searchParams }: Props) {
       <main>
         <Intro />
         <Stepper current={0} />
-        {id && <p className="error">Use the 0.0.x form, for example 0.0.1234.</p>}
+        {id && (
+          <p className="error" role="alert">
+            Use the 0.0.x form, for example 0.0.1234.
+          </p>
+        )}
         <section className="panel">
           <AccountForm value={id} />
         </section>
@@ -48,7 +52,9 @@ export default async function Onboarding({ searchParams }: Props) {
       <main>
         <Intro />
         <Stepper current={0} />
-        <p className="error">{res.message}</p>
+        <p className="error" role="alert">
+          {res.message}
+        </p>
         <section className="panel">
           <AccountForm value={id} />
         </section>

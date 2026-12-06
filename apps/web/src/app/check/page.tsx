@@ -17,7 +17,11 @@ export default async function Check({ searchParams }: Props) {
     return (
       <main>
         <h1>Check an account</h1>
-        {id && <p className="error">Use the 0.0.x form, for example 0.0.1234.</p>}
+        {id && (
+          <p className="error" role="alert">
+            Use the 0.0.x form, for example 0.0.1234.
+          </p>
+        )}
         <section className="panel">
           <CheckForm value={id} />
         </section>
@@ -30,7 +34,9 @@ export default async function Check({ searchParams }: Props) {
     return (
       <main>
         <h1>Account {id}</h1>
-        <p className="error">{res.message}</p>
+        <p className="error" role="alert">
+          {res.message}
+        </p>
         <section className="panel">
           <CheckForm value={id} />
         </section>
@@ -101,12 +107,17 @@ export default async function Check({ searchParams }: Props) {
               </p>
               <div className="table-wrap">
                 <table>
+                  <caption className="visually-hidden">Nodes with room for the whole stake</caption>
                   <thead>
                     <tr>
-                      <th>Node</th>
-                      <th>Account</th>
-                      <th className="num">Fill</th>
-                      <th className="num">Room (HBAR)</th>
+                      <th scope="col">Node</th>
+                      <th scope="col">Account</th>
+                      <th scope="col" className="num">
+                        Fill
+                      </th>
+                      <th scope="col" className="num">
+                        Room (HBAR)
+                      </th>
                     </tr>
                   </thead>
                   <tbody>

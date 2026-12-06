@@ -13,7 +13,9 @@ export default function Home() {
       <Suspense
         fallback={
           <section className="panel">
-            <p className="muted">Loading…</p>
+            <p className="muted" role="status">
+              Loading…
+            </p>
           </section>
         }
       >
