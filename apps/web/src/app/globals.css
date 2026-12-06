@@ -982,7 +982,8 @@ tbody tr.warn:hover > td {
   background: var(--strip-bar);
   transform-origin: bottom;
   animation: rise 900ms var(--ease-out) backwards;
-  animation-delay: calc(var(--i) * 18ms);
+  animation-delay: calc(var(--t-bars) + var(--i) * 22ms);
+  transition: opacity 200ms var(--ease-out);
 }
 .fill-strip > span.near {
   background: var(--strip-near);
@@ -1278,11 +1279,289 @@ blockquote {
   }
 }
 
+/* ---- Motion: the instrument powers on ---------------------------------------------------------------- */
+/*
+ * One authored sequence on the home page. The question rises word by word, the check panel settles,
+ * then the instrument powers on: the cap line is drawn across the strip, the bars rise to their
+ * readings, the network rate slides into its window, and each row's meter fills to its reading.
+ * Everything is visible in its default state; the keyframes only say where it comes from, so a page
+ * without CSS animation (or with reduced motion) shows the same final readings.
+ */
+:root {
+  --t-panel: 380ms;
+  --t-cap: 620ms;
+  --t-bars: 760ms;
+}
+
+.hero h1 .word {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: top;
+  padding: 0.04em 0 0.1em;
+  margin: -0.04em 0 -0.1em;
+}
+.hero h1 .word > span {
+  display: inline-block;
+  animation: word-rise 820ms var(--ease-out) backwards;
+  animation-delay: calc(var(--w) * 55ms);
+}
+.hero .lede {
+  animation: settle 700ms var(--ease-out) backwards;
+  animation-delay: 240ms;
+}
+.hero .check-panel {
+  animation: panel-settle 760ms var(--ease-out) backwards;
+  animation-delay: var(--t-panel);
+}
+.check-panel {
+  transition: box-shadow 220ms var(--ease-out);
+}
+.check-panel:focus-within {
+  box-shadow:
+    0 1px 1px rgb(23 24 26 / 0.05),
+    0 22px 48px -22px rgb(23 24 26 / 0.32);
+}
+
+/* The cap line is drawn across the strip before the bars rise to meet it. */
+.fill-strip::after {
+  animation: cap-draw 900ms var(--ease-out) backwards;
+  animation-delay: var(--t-cap);
+}
+/* Point at one bar and the others step back. */
+.fill-strip:hover > span:not(:hover) {
+  opacity: 0.4;
+}
+
+.rate-readout strong {
+  animation: reading-in 760ms var(--ease-out) backwards;
+  animation-delay: calc(var(--t-cap) + 120ms);
+}
+
+/* Freshness: the readings come from the daily snapshot. */
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0 0 0.9rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.live-dot {
+  position: relative;
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--ink);
+}
+.live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid var(--ink);
+  animation: breathe 2.6s var(--ease-out) infinite;
+}
+
+/* Rows arrive as a list; each meter fills to its reading. Capped so long tables do not wait. */
+/* The row index for the stagger, from the row position (the markup stays plain). */
+.nodes-table tbody tr:nth-child(n + 2) {
+  --row: 1;
+}
+.nodes-table tbody tr:nth-child(n + 3) {
+  --row: 2;
+}
+.nodes-table tbody tr:nth-child(n + 4) {
+  --row: 3;
+}
+.nodes-table tbody tr:nth-child(n + 5) {
+  --row: 4;
+}
+.nodes-table tbody tr:nth-child(n + 6) {
+  --row: 5;
+}
+.nodes-table tbody tr:nth-child(n + 7) {
+  --row: 6;
+}
+.nodes-table tbody tr:nth-child(n + 8) {
+  --row: 7;
+}
+.nodes-table tbody tr:nth-child(n + 9) {
+  --row: 8;
+}
+.nodes-table tbody tr:nth-child(n + 10) {
+  --row: 9;
+}
+.nodes-table tbody tr:nth-child(n + 11) {
+  --row: 10;
+}
+.nodes-table tbody tr:nth-child(n + 12) {
+  --row: 11;
+}
+.nodes-table tbody tr:nth-child(n + 13) {
+  --row: 12;
+}
+.nodes-table tbody tr:nth-child(n + 14) {
+  --row: 13;
+}
+.nodes-table tbody tr:nth-child(n + 15) {
+  --row: 14;
+}
+.nodes-table tbody tr:nth-child(n + 16) {
+  --row: 15;
+}
+.nodes-table tbody tr:nth-child(n + 17) {
+  --row: 16;
+}
+.nodes-table tbody tr:nth-child(n + 18) {
+  --row: 17;
+}
+.nodes-table tbody tr:nth-child(n + 19) {
+  --row: 18;
+}
+.nodes-table tbody tr:nth-child(n + 20) {
+  --row: 19;
+}
+.nodes-table tbody tr:nth-child(n + 21) {
+  --row: 20;
+}
+.nodes-table tbody tr:nth-child(n + 22) {
+  --row: 21;
+}
+.nodes-table tbody tr:nth-child(n + 23) {
+  --row: 22;
+}
+.nodes-table tbody tr:nth-child(n + 24) {
+  --row: 23;
+}
+.nodes-table tbody tr:nth-child(n + 25) {
+  --row: 24;
+}
+.nodes-table tbody tr {
+  animation: row-in 560ms var(--ease-out) backwards;
+  animation-delay: calc(var(--t-bars) + min(var(--row, 0), 24) * 26ms);
+}
+.meter > span {
+  transform-origin: left center;
+  animation: meter-fill 900ms var(--ease-out) backwards;
+  animation-delay: calc(var(--t-bars) + 200ms + min(var(--row, 0), 24) * 26ms);
+  transition: background-color 160ms var(--ease-out);
+}
+.nodes-table tbody tr:hover .meter:not(.over) > span {
+  background: var(--ink);
+}
+
+/* The brand dial: the needle sweeps up to the cap once, and leans when pointed at. */
+.brand-mark .needle {
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  animation: needle-sweep 1100ms var(--ease-out) backwards;
+  animation-delay: 200ms;
+  transition: transform 420ms var(--ease-out);
+}
+.brand:hover .brand-mark .needle {
+  transform: rotate(18deg);
+}
+
+/* /check: the verdict plate is uncovered, then its readings settle in. */
+.check-head .result {
+  animation: plate-in 640ms var(--ease-out) backwards;
+  animation-delay: 120ms;
+}
+.check-head + dl {
+  animation: settle 600ms var(--ease-out) backwards;
+  animation-delay: 300ms;
+}
+.check-head ~ .moving,
+.check-head ~ .why {
+  animation: settle 600ms var(--ease-out) backwards;
+  animation-delay: 440ms;
+}
+
+@keyframes word-rise {
+  from {
+    transform: translateY(105%);
+  }
+}
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes panel-settle {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+    filter: blur(6px);
+  }
+}
+@keyframes cap-draw {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+@keyframes reading-in {
+  from {
+    clip-path: inset(0 0 100% 0);
+    transform: translateY(0.35em);
+  }
+}
+@keyframes breathe {
+  from {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+  to {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes meter-fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes needle-sweep {
+  from {
+    transform: rotate(-118deg);
+  }
+}
+@keyframes plate-in {
+  from {
+    opacity: 0;
+    clip-path: inset(0 100% 0 0 round var(--radius));
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Reduced, not removed: no movement, no loops; the readings still arrive with a short fade, and
+ * colour and focus feedback stay. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation: none !important;
-    transition: none !important;
+    transition-property:
+      color, background-color, border-color, opacity, box-shadow, text-decoration-color !important;
+  }
+  .hero h1,
+  .hero .lede,
+  .hero .check-panel,
+  .nodes,
+  .check-head .result,
+  .check-head + dl {
+    animation: fade-in 260ms ease-out backwards !important;
   }
 }

@@ -42,7 +42,13 @@ function BrandMark() {
   return (
     <svg className="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
       <circle cx="12" cy="12" r="10.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M12 12 L12 4.5" stroke="var(--signal)" strokeWidth="2" strokeLinecap="round" />
+      <path
+        className="needle"
+        d="M12 12 L12 4.5"
+        stroke="var(--signal)"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
       <circle cx="12" cy="12" r="1.75" fill="currentColor" />
       <path
         d="M5.2 15.8 A7.75 7.75 0 0 1 18.8 15.8"

@@ -8,6 +8,24 @@ import { SnapshotNote } from "./snapshot-note.tsx";
 
 export const dynamic = "force-dynamic";
 
+const HEADLINE = "Is your stake earning the full rate?";
+
+/**
+ * The headline, one masked span per word so the words can rise into place. The text content is the
+ * plain sentence: spaces stay between the spans for screen readers and copy-paste.
+ */
+function Headline() {
+  const words = HEADLINE.split(" ");
+  return words.map((w, i) => (
+    <span key={`${i}-${w}`}>
+      <span className="word">
+        <span style={{ "--w": i } as CSSProperties}>{w}</span>
+      </span>
+      {i < words.length - 1 ? " " : null}
+    </span>
+  ));
+}
+
 const FLAG_TEXT: Record<string, string> = { "over-cap": "over cap", "near-cap": "near cap" };
 
 /** Flags as pills. The separator stays in the text for screen readers and copy-paste: "over cap, near cap". */
@@ -25,7 +43,9 @@ export default async function Home() {
   return (
     <main>
       <section className="hero" aria-labelledby="hero-title">
-        <h1 id="hero-title">Is your stake earning the full rate?</h1>
+        <h1 id="hero-title">
+          <Headline />
+        </h1>
         <p className="lede">
           Hedera pays every node&apos;s stakers the same rate until the node holds more than 450M HBAR of
           rewarded stake. Past that the rate is diluted, and a node that was removed pays nothing at all.
@@ -40,6 +60,10 @@ export default async function Home() {
         <div className="nodes-head">
           <div>
             <h2 id="nodes">Node health</h2>
+            <p className="live">
+              <span className="live-dot" aria-hidden="true" />
+              Mainnet, from the daily snapshot
+            </p>
             {nodes.ok && (
               <p className="rate-readout">
                 Full rate this period: <strong>{nodes.data.networkRate}</strong> tinybar per HBAR per day (
