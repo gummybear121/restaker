@@ -17,6 +17,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           </a>
           <a href="/#nodes">Node health</a>
           <a href="/method">Method</a>
+          <a href="/ledger">Ledger</a>
           <a href="/move">Move (testnet)</a>
         </nav>
         {children}
