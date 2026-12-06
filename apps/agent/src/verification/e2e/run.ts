@@ -81,6 +81,7 @@ import {
   type LedgerSigner,
 } from "@restaker/hedera";
 import { accountIdHolderRef, runReconcile, type ReconcileStore } from "../../jobs/reconcile.ts";
+import { localSigner as agentLocalSigner } from "../../signers.ts";
 import { derivedKey, type Funder } from "../testnet-staking/env.ts";
 import { publishedRates } from "../testnet-staking/mirror.ts";
 import { rateKey, retryIfFailed, succeeded, type TxStep } from "../testnet-staking/state.ts";
@@ -167,8 +168,9 @@ export interface NamedSigner extends LedgerSigner {
   key: PrivateKey;
 }
 
+/** The agent's local signer (signers.ts), keeping the key for steps that need it directly. */
 export function localSigner(key: PrivateKey): NamedSigner {
-  return { key, publicKey: key.publicKey.toStringDer(), sign: async (b) => key.sign(b) };
+  return { key, ...agentLocalSigner(key) };
 }
 
 /**

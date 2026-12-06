@@ -32,7 +32,6 @@ import {
   confirmLedgerMessage,
   createLedgerTopic,
   LEDGER_TOPIC_MEMO,
-  kmsSigner,
   Mirror,
   publicMirror,
   runV11,
@@ -96,7 +95,7 @@ import {
 import { StaleSnapshotError } from "./jobs/crawl-accounts.ts";
 import { loadArchivedSnapshot } from "./jobs/report.ts";
 import { importArchive } from "./jobs/db-import.ts";
-import { runHealth } from "./jobs/health.ts";
+import { type HealthDeps, runHealth } from "./jobs/health.ts";
 import { PeriodNotFinishedError, queueHcsCost } from "./jobs/ledger-costs.ts";
 import { dbPnlDailyDeps, runPnlDaily } from "./jobs/pnl-daily.ts";
 import { dbAllowanceStore, runAllowanceWatch } from "./jobs/allowances.ts";
@@ -105,6 +104,7 @@ import { dbOutbox, runLedgerWriter, type LedgerWriterReport } from "./jobs/ledge
 import { buildReport, formatReport } from "./jobs/report.ts";
 import { runSnapshotJob } from "./jobs/snapshot.ts";
 import { createLogger, type Logger } from "./log.ts";
+import { healthSigners, ledgerSigner, operatorSigner, signerRequirement, signerSource } from "./signers.ts";
 import {
   recordHealth,
   recordMirrorFailover,
@@ -139,7 +139,7 @@ const USAGE = `restaker-agent <command>
                                              aggregate weekly dashboard from the ledger, the archive and the database
   fee-engine [--execute] [--assess-only]     assess last month and publish fee_assessed; testnet also pulls (mainnet:
                                              shadow, never signs). Dry run unless --execute (DATABASE_URL, AGENT_ACCOUNT_ID;
-                                             pulls also KMS_OPERATOR_KEY_ID)
+                                             pulls also KMS_OPERATOR_KEY_ID, or AGENT_OPERATOR_PRIVATE_KEY on testnet)
   node-events [--period N] [--no-mirror]     store node events and open leaving suggestions for review (DATABASE_URL)
   holder-alerts [--period N]                 compute and store each client's alerts for the period; no delivery
                                              (DATABASE_URL)
@@ -166,31 +166,40 @@ const USAGE = `restaker-agent <command>
                                              node finishes, then rates.json, to --out (default
                                              ~/.restaker/backfill/rates-<UTC date>); --resume skips nodes already
                                              written for the same period range. Exit 1 if a node failed (DATABASE_URL)
-  health                                     period, archive, mirror lag, outbox, agent balance and runway, KMS,
-                                             formula drift, node events and 0.0.800 reserve checks
+  health                                     period, archive, mirror lag, outbox, agent balance and runway, KMS (or
+                                             which testnet env keys sign), formula drift, node events and 0.0.800 reserve
   control [proposals|fee_pulls on|off --reason TEXT --actor NAME]
                                              kill switch: list both switches, or turn one on or off (audited)
   propose [--now ISO]                        write today's proposals (wf-v1) after the snapshot (DATABASE_URL)
   payout-keeper [--execute] [--method M]     trigger payouts that protect fees and the 365-day window; dry run
-                                             unless --execute (DATABASE_URL, AGENT_ACCOUNT_ID, KMS_OPERATOR_KEY_ID)
-  ledger-write                               one HCS ledger outbox pass: confirm submitted, then sign (KMS) and send pending.
-                                             Needs DATABASE_URL, AGENT_ACCOUNT_ID, LEDGER_TOPIC_ID, KMS_LEDGER_KEY_ID
+                                             unless --execute (DATABASE_URL, AGENT_ACCOUNT_ID, KMS_OPERATOR_KEY_ID or
+                                             AGENT_OPERATOR_PRIVATE_KEY on testnet)
+  ledger-write                               one HCS ledger outbox pass: confirm submitted, then sign and send pending.
+                                             Needs DATABASE_URL, AGENT_ACCOUNT_ID, LEDGER_TOPIC_ID and KMS_LEDGER_KEY_ID
+                                             (or AGENT_LEDGER_PRIVATE_KEY on testnet)
   ledger-costs [--period N]                  queue the cost:hcs message for a finished period (default: yesterday)
   pnl-daily [--period N]                     queue cost:hcs then pnl_daily for a finished period (default: yesterday)
   ledger-capital <tinybar> <from 0.0.x> <tx id> [note]
                                              queue a capital ledger message for builder funding (kept out of revenue)
   bootstrap topic|keylist|check-topic [--recovery-key DER] [--execute]
                                              One-time, after V11: create the ledger topic (no admin key), set the agent key
-                                             to 1-of-2 {KMS, recovery}, or check the topic on the mirror. Dry run unless --execute
+                                             to 1-of-2 {operator, recovery}, or check the topic on the mirror. Dry run unless
+                                             --execute. Needs AGENT_ACCOUNT_ID and both keys: KMS_OPERATOR_KEY_ID and
+                                             KMS_LEDGER_KEY_ID, or on testnet AGENT_OPERATOR_PRIVATE_KEY and
+                                             AGENT_LEDGER_PRIVATE_KEY (LEDGER_NETWORK=testnet)
   v11 [--ed25519-key ID] [--ecdsa-key ID] [--region R] [--out FILE]
                                              V11 on testnet: KMS signatures accepted by Hedera, with the negative control.
                                              Needs AWS credentials, TESTNET_FUNDER_ID and TESTNET_FUNDER_KEY (DER, testnet only)
+
+Signing keys: KMS_OPERATOR_KEY_ID / KMS_LEDGER_KEY_ID (AWS KMS, any network). On testnet only
+(LEDGER_NETWORK=testnet) AGENT_OPERATOR_PRIVATE_KEY / AGENT_LEDGER_PRIVATE_KEY may stand in for them (DER hex,
+or 0x-hex ECDSA); they are refused on mainnet, and a KMS key ID wins when both are set.
 `;
 
 /**
  * The HCS ledger writer for the configured network, or undefined until the agent account, ledger
- * topic and KMS ledger key all exist. Each pass confirms submitted messages, then signs (KMS) and
- * sends pending ones.
+ * topic and ledger key (KMS, or a testnet env key) all exist. Each pass confirms submitted messages,
+ * then signs and sends pending ones.
  */
 function ledgerWriterFor(
   config: ReturnType<typeof loadConfig>,
@@ -198,14 +207,14 @@ function ledgerWriterFor(
   db: Db,
 ): { pass: () => Promise<LedgerWriterReport>; close: () => void } | undefined {
   const { agentAccountId, ledger } = config;
-  const { topicId, kmsKeyId } = ledger;
-  if (!agentAccountId || !topicId || !kmsKeyId) return undefined;
+  const { topicId } = ledger;
+  const signer = ledgerSigner(config);
+  if (!agentAccountId || !topicId || !signer) return undefined;
   const mirror =
     ledger.network === "mainnet"
       ? buildMirror(log, config.mirrorSources)
       : new Mirror([publicMirror("testnet")]);
   const sender = sdkSender(ledger.network);
-  const kms = awsKms(ledger.awsRegion);
   return {
     pass: async () =>
       runLedgerWriter({
@@ -213,11 +222,26 @@ function ledgerWriterFor(
         topicId,
         payer: agentAccountId,
         submitNodeAccountId: LEDGER_SUBMIT_NODE,
-        signer: await kmsSigner(kms, kmsKeyId),
+        signer: await signer(),
         send: (bytes) => sender.send(bytes),
         confirm: (tx, payload) => confirmLedgerMessage(mirror, tx, topicId, payload),
       }),
     close: () => sender.close(),
+  };
+}
+
+/**
+ * Health deps for the agent's keys and account: the KMS key IDs to probe, the roles signing with testnet
+ * env keys (named, not probed), and on testnet the testnet mirror for the agent account's balance.
+ */
+function agentHealthDeps(
+  config: ReturnType<typeof loadConfig>,
+): Pick<HealthDeps, "kms" | "localSigners" | "agentMirror"> {
+  const { kmsKeyIds, localSigners } = healthSigners(config);
+  return {
+    ...(kmsKeyIds.length > 0 ? { kms: { client: awsKms(config.ledger.awsRegion), keyIds: kmsKeyIds } } : {}),
+    ...(localSigners.length > 0 ? { localSigners } : {}),
+    ...(config.ledger.network === "testnet" ? { agentMirror: new Mirror([publicMirror("testnet")]) } : {}),
   };
 }
 
@@ -233,8 +257,8 @@ function mirrorForNetwork(
 }
 
 /**
- * The payout keeper as the `payout-keeper` case builds it, or undefined without AGENT_ACCOUNT_ID and
- * KMS_OPERATOR_KEY_ID. Dry run unless `execute`.
+ * The payout keeper as the `payout-keeper` case builds it, or undefined without AGENT_ACCOUNT_ID and an
+ * operator key (KMS_OPERATOR_KEY_ID, or AGENT_OPERATOR_PRIVATE_KEY on testnet). Dry run unless `execute`.
  */
 function payoutKeeperFor(
   config: ReturnType<typeof loadConfig>,
@@ -244,8 +268,8 @@ function payoutKeeperFor(
   execute: boolean,
 ): { run: (preAssessment?: boolean) => Promise<PayoutKeeperReport>; close: () => void } | undefined {
   const { agentAccountId, ledger } = config;
-  const keyId = ledger.kmsOperatorKeyId;
-  if (!agentAccountId || !keyId) return undefined;
+  const signer = operatorSigner(config);
+  if (!agentAccountId || !signer) return undefined;
   const mirror = mirrorForNetwork(log, config, ledger.network);
   const sender = sdkSender(ledger.network);
   const salt = process.env["LEDGER_HOLDER_SALT"];
@@ -263,7 +287,7 @@ function payoutKeeperFor(
               : new Set(loadArchivedSnapshot(archive, latest).nodes.map((n) => n.nodeId)),
           payer: agentAccountId,
           submitNodeAccountId: LEDGER_SUBMIT_NODE,
-          signer: await kmsSigner(awsKms(ledger.awsRegion), keyId),
+          signer: await signer(),
           send: (bytes) => sender.send(bytes),
           confirm: (tx, account) => confirmPayoutTrigger(mirror, tx, account),
           holderRef,
@@ -282,8 +306,8 @@ function payoutKeeperFor(
 
 /**
  * The daemon's job runners (daemon.ts SCHEDULE), each built as its CLI command builds it. Jobs that need
- * the database are off without DATABASE_URL; the payout keeper also needs AGENT_ACCOUNT_ID and
- * KMS_OPERATOR_KEY_ID and stays a dry run unless PAYOUT_KEEPER_EXECUTE=1; health runs only with
+ * the database are off without DATABASE_URL; the payout keeper also needs AGENT_ACCOUNT_ID and an
+ * operator key (KMS_OPERATOR_KEY_ID, or AGENT_OPERATOR_PRIVATE_KEY on testnet) and stays a dry run unless PAYOUT_KEEPER_EXECUTE=1; health runs only with
  * DAEMON_HEALTH=1 (launchd's com.restaker.health already runs it every 10 minutes and notifies).
  */
 function daemonJobs(
@@ -309,12 +333,7 @@ function daemonJobs(
         archive,
         ...(db ? { db } : {}),
         ...(config.agentAccountId ? { agentAccountId: config.agentAccountId } : {}),
-        kms: {
-          client: awsKms(config.ledger.awsRegion),
-          keyIds: [config.ledger.kmsOperatorKeyId, config.ledger.kmsKeyId].filter(
-            (k): k is string => k !== undefined,
-          ),
-        },
+        ...agentHealthDeps(config),
       });
       recordHealth(checks);
       for (const c of checks) if (c.status === "alert") log.fatal(c, `ALERT: ${c.name}`);
@@ -423,7 +442,8 @@ function daemonJobs(
 
 /**
  * The fee engine as the `fee-engine` case builds it, or undefined without AGENT_ACCOUNT_ID. Collection
- * (testnet only; mainnet is shadow) also needs KMS_OPERATOR_KEY_ID. Dry run unless `execute`.
+ * (testnet only; mainnet is shadow) also needs an operator key (KMS_OPERATOR_KEY_ID or
+ * AGENT_OPERATOR_PRIVATE_KEY). Dry run unless `execute`.
  */
 function feeEngineFor(
   config: ReturnType<typeof loadConfig>,
@@ -437,8 +457,8 @@ function feeEngineFor(
   const network = ledger.network;
   const mirror = mirrorForNetwork(log, config, network);
   const salt = process.env["LEDGER_HOLDER_SALT"];
-  const keyId = ledger.kmsOperatorKeyId;
-  const sender = network === "testnet" && keyId ? sdkSender("testnet") : undefined;
+  const signer = operatorSigner(config);
+  const sender = network === "testnet" && signer ? sdkSender("testnet") : undefined;
   return {
     run: async (collect) =>
       runFeeEngine(
@@ -450,10 +470,10 @@ function feeEngineFor(
           allowance: (owner, spender) => fetchCryptoAllowance(mirror, owner, spender),
           holderRef: salt ? saltedHolderRef(salt) : accountIdHolderRef,
           agent: agentAccountId,
-          ...(collect && sender && keyId
+          ...(collect && sender && signer
             ? {
                 collect: {
-                  signer: await kmsSigner(awsKms(ledger.awsRegion), keyId),
+                  signer: await signer(),
                   submitNodeAccountId: LEDGER_SUBMIT_NODE,
                   send: (bytes: Uint8Array) => sender.send(bytes),
                   confirm: (tx, expect) => confirmFeePull(mirror, tx, expect),
@@ -541,9 +561,9 @@ export async function main(argv: string[]): Promise<number> {
     }
     case "ledger-write": {
       const { databaseUrl, agentAccountId, ledger } = config;
-      if (!databaseUrl || !agentAccountId || !ledger.topicId || !ledger.kmsKeyId) {
+      if (!databaseUrl || !agentAccountId || !ledger.topicId || !signerSource(config, "ledger")) {
         process.stderr.write(
-          "ledger-write needs DATABASE_URL, AGENT_ACCOUNT_ID, LEDGER_TOPIC_ID and KMS_LEDGER_KEY_ID\n",
+          `ledger-write needs DATABASE_URL, AGENT_ACCOUNT_ID, LEDGER_TOPIC_ID and ${signerRequirement("ledger")}\n`,
         );
         return 64;
       }
@@ -553,7 +573,12 @@ export async function main(argv: string[]): Promise<number> {
         const report = await writer?.pass();
         if (!report) return 64;
         log[report.problems.length > 0 ? "error" : "info"](
-          { ...report, network: ledger.network, topicId: ledger.topicId },
+          {
+            ...report,
+            network: ledger.network,
+            topicId: ledger.topicId,
+            signer: signerSource(config, "ledger"),
+          },
           "ledger writer pass",
         );
         return report.problems.length > 0 ? 1 : 0;
@@ -669,8 +694,11 @@ export async function main(argv: string[]): Promise<number> {
         options: { execute: { type: "boolean" }, method: { type: "string" } },
       });
       const { databaseUrl, agentAccountId, ledger } = config;
-      if (!databaseUrl || !agentAccountId || !ledger.kmsOperatorKeyId) {
-        process.stderr.write("payout-keeper needs DATABASE_URL, AGENT_ACCOUNT_ID and KMS_OPERATOR_KEY_ID\n");
+      const operator = operatorSigner(config);
+      if (!databaseUrl || !agentAccountId || !operator) {
+        process.stderr.write(
+          `payout-keeper needs DATABASE_URL, AGENT_ACCOUNT_ID and ${signerRequirement("operator")}\n`,
+        );
         return 64;
       }
       const method = values.method;
@@ -696,7 +724,7 @@ export async function main(argv: string[]): Promise<number> {
                 : new Set(loadArchivedSnapshot(archive, latest).nodes.map((n) => n.nodeId)),
             payer: agentAccountId,
             submitNodeAccountId: LEDGER_SUBMIT_NODE,
-            signer: await kmsSigner(awsKms(ledger.awsRegion), ledger.kmsOperatorKeyId),
+            signer: await operator(),
             ...(method ? { method: method as PayoutTriggerMethod } : {}),
             send: (bytes) => sender.send(bytes),
             confirm: (tx, account) => confirmPayoutTrigger(mirror, tx, account),
@@ -928,12 +956,7 @@ export async function main(argv: string[]): Promise<number> {
             mirror: buildMirror(log, config.mirrorSources),
             archive,
             ...(config.agentAccountId ? { agentAccountId: config.agentAccountId } : {}),
-            kms: {
-              client: awsKms(config.ledger.awsRegion),
-              keyIds: [config.ledger.kmsOperatorKeyId, config.ledger.kmsKeyId].filter(
-                (k): k is string => k !== undefined,
-              ),
-            },
+            ...agentHealthDeps(config),
           },
         });
         process.stdout.write(
@@ -1216,15 +1239,23 @@ export async function main(argv: string[]): Promise<number> {
       });
       const step = positionals[0];
       const { agentAccountId, ledger } = config;
-      if (!agentAccountId || !ledger.kmsOperatorKeyId || !ledger.kmsKeyId) {
-        process.stderr.write("bootstrap needs AGENT_ACCOUNT_ID, KMS_OPERATOR_KEY_ID and KMS_LEDGER_KEY_ID\n");
+      const operatorFor = operatorSigner(config);
+      const ledgerFor = ledgerSigner(config);
+      if (!agentAccountId || !operatorFor || !ledgerFor) {
+        process.stderr.write(
+          `bootstrap needs AGENT_ACCOUNT_ID, ${signerRequirement("operator")} and ${signerRequirement("ledger")}\n`,
+        );
         return 64;
       }
-      const kms = awsKms(ledger.awsRegion);
-      const operator = await kmsSigner(kms, ledger.kmsOperatorKeyId);
-      const ledgerKey = await kmsSigner(kms, ledger.kmsKeyId);
+      const operator = await operatorFor();
+      const ledgerKey = await ledgerFor();
       const spec = { network: ledger.network, accountId: agentAccountId, operator };
-      const plan = { network: ledger.network, account: agentAccountId, operatorKey: operator.publicKey };
+      const plan = {
+        network: ledger.network,
+        account: agentAccountId,
+        operatorKey: operator.publicKey,
+        signers: { operator: operator.source, ledger: ledgerKey.source },
+      };
       switch (step) {
         case "topic": {
           log.info(
@@ -1372,12 +1403,7 @@ export async function main(argv: string[]): Promise<number> {
           archive,
           ...(conn ? { db: conn.db } : {}),
           ...(config.agentAccountId ? { agentAccountId: config.agentAccountId } : {}),
-          kms: {
-            client: awsKms(config.ledger.awsRegion),
-            keyIds: [config.ledger.kmsOperatorKeyId, config.ledger.kmsKeyId].filter(
-              (k): k is string => k !== undefined,
-            ),
-          },
+          ...agentHealthDeps(config),
         });
         recordHealth(checks);
         for (const c of checks) {

@@ -56,6 +56,13 @@ export interface HealthDeps {
   agentAccountId?: string;
   /** KMS client and the key IDs to probe (operator, ledger). */
   kms?: { client: KmsLike; keyIds: string[] };
+  /**
+   * Roles that sign with a testnet env key instead of KMS, e.g. "operator: AGENT_OPERATOR_PRIVATE_KEY
+   * (ed25519, testnet only)". Named in the kms check's detail; nothing is probed for them.
+   */
+  localSigners?: string[];
+  /** Mirror for the agent account's network (balance, runway); defaults to `mirror`. */
+  agentMirror?: Mirror;
   /** Recent mirror error counter; the mirror-errors check is skipped without it. */
   mirrorErrors?: MirrorErrorCounts;
 }
@@ -209,7 +216,7 @@ export async function runHealth(
     return s;
   };
   let account: ReturnType<typeof fetchAccount> | undefined;
-  const agentAccount = (id: string) => (account ??= fetchAccount(deps.mirror, id));
+  const agentAccount = (id: string) => (account ??= fetchAccount(deps.agentMirror ?? deps.mirror, id));
 
   return Promise.all([
     guard("period-captured", async () => {
@@ -265,11 +272,13 @@ export async function runHealth(
       return { status: pending <= t.outboxBacklog ? "ok" : "alert", detail };
     }),
     guard("kms", async () => {
+      const local = deps.localSigners ?? [];
+      const envKeys = local.length > 0 ? `; signing with env keys, not KMS: ${local.join(", ")}` : "";
       if (!deps.kms || deps.kms.keyIds.length === 0)
-        return { status: "skipped", detail: "no KMS keys configured" };
+        return { status: "skipped", detail: `no KMS keys configured${envKeys}` };
       const kinds = [];
       for (const id of deps.kms.keyIds) kinds.push(`${id}: ${(await kmsSigner(deps.kms.client, id)).kind}`);
-      return { status: "ok", detail: kinds.join(", ") };
+      return { status: "ok", detail: `${kinds.join(", ")}${envKeys}` };
     }),
     guard("agent-balance", async () => {
       if (!deps.agentAccountId) return { status: "skipped", detail: "no agent account yet (needs V11)" };

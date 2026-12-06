@@ -145,6 +145,41 @@ describe("runHealth on replayed mainnet period 20792", () => {
     expect(status(r)["kms"]).toBe("alert");
   });
 
+  it("skips KMS for roles signing with testnet env keys and says which signer is in use", async () => {
+    const ed = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" });
+    let probed = 0;
+    const client: KmsLike = {
+      getPublicKey: async () => {
+        probed++;
+        return { PublicKey: ed };
+      },
+      sign: async () => ({ Signature: new Uint8Array(64) }),
+    };
+    const at = new Date("2026-12-05T00:00:30Z");
+    const base = { mirror: mirror(), archive: new FileArchive(dir) };
+    const local = [
+      "operator: AGENT_OPERATOR_PRIVATE_KEY (ed25519, testnet only)",
+      "ledger: AGENT_LEDGER_PRIVATE_KEY (ecdsa-secp256k1, testnet only)",
+    ];
+    const only = (await runHealth({ ...base, localSigners: local }, at)).find((c) => c.name === "kms");
+    expect(only).toEqual({
+      name: "kms",
+      status: "skipped",
+      detail: `no KMS keys configured; signing with env keys, not KMS: ${local.join(", ")}`,
+    });
+
+    const mixed = await runHealth(
+      { ...base, kms: { client, keyIds: ["alias/ledger"] }, localSigners: [local[0] ?? ""] },
+      at,
+    );
+    expect(mixed.find((c) => c.name === "kms")).toEqual({
+      name: "kms",
+      status: "ok",
+      detail: `alias/ledger: ed25519; signing with env keys, not KMS: ${local[0] ?? ""}`,
+    });
+    expect(probed).toBe(1);
+  });
+
   it("turns a failing check into an alert instead of throwing", async () => {
     const dead = new Mirror([{ name: "dead", baseUrl: "http://127.0.0.1:9" }], {
       retry: { sleep: async () => undefined, maxAttempts: 1 },
