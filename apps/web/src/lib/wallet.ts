@@ -50,11 +50,12 @@ export function getWallet(projectId: string, network: StakeNetwork): Promise<Wal
 async function init(projectId: string, network: StakeNetwork): Promise<Wallet> {
   const chain =
     network === "mainnet" ? HederaChainDefinition.Native.Mainnet : HederaChainDefinition.Native.Testnet;
+  // What the wallet shows in its connection prompt. The name can be overridden per deployment.
   const metadata = {
-    name: "Restaker",
+    name: process.env["NEXT_PUBLIC_WALLET_APP_NAME"]?.trim() || "Restaker",
     description: "Holder-signed Hedera staking-node moves",
     url: window.location.origin,
-    icons: [],
+    icons: [`${window.location.origin}/icon.svg`],
   };
   const adapter = new HederaAdapter({ projectId, networks: [chain], namespace: hederaNamespace });
   const provider = await HederaProvider.init({ projectId, metadata });
