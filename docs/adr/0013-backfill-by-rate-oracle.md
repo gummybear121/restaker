@@ -82,3 +82,10 @@ the amended runner writes `rate-oracle-v2` and never resumes v1 files.
 `mergeOracleRates`) and `apps/agent/src/backfill/` (`runRateOracle`; entry
 `tsx src/backfill/rate-oracle-main.ts <account> [days] [--now <ISO time>] [--record <dir>]`). Tests replay real responses in
 `apps/agent/test/fixtures/rate-oracle/`.
+
+## Result of the 365-day run (2026-12-06, rate-oracle-v2)
+
+- Periods 20428 to 20792, 31 nodes, up to 10 oracle accounts each, 12,751 serial requests at 10 per second or less. Output: `~/.restaker/backfill/rates-v2-2026-12-06/rates.json`.
+- **3,048 node-day rates, 0 conflicts.** Nodes 7 and 25 reached 80% coverage; the other 29 are short (median about 13%), because few large holders claim daily.
+- **362 of 365 days have at least one rate. On 352 days two or more nodes agree on the highest rate**, which is the full network rate R for a node under its cap. Back-tests can therefore use R for almost every day, and node-specific rates where an oracle exists.
+- The first run (v1, `rates-2026-12-06`) is superseded: it counted days when the oracle was on another node.
