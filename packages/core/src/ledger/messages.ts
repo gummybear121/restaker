@@ -67,7 +67,12 @@ export const LedgerMessageSchema = z.discriminatedUnion("t", [
     c: holder,
     from: z.number().int(),
     to: z.number().int(),
-    tx: txId,
+    /**
+     * The holder's move transaction. Optional since a transaction ID starts with the payer's account,
+     * which would re-identify a holder published as a salted hash: present only when `c` is the account
+     * ID. Earlier messages, which all carry it, decode unchanged.
+     */
+    tx: txId.optional(),
     dec: z.string(),
   }),
   z.object({

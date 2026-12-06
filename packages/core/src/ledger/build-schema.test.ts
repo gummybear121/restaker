@@ -1,7 +1,9 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { Proposal } from "../allocator.ts";
 import {
   allowanceLedgerMessage,
+  checkLedgerSalt,
   correctionLedgerMessage,
   decisionId,
   decisionLedgerMessage,
@@ -12,6 +14,9 @@ import {
   feeCollectedLedgerMessage,
   feeRateString,
   holderKey,
+  isHashedHolder,
+  LedgerHolderSaltError,
+  ledgerHolder,
   moveExecutedLedgerMessage,
   payoutTriggerLedgerMessage,
 } from "./build.ts";
@@ -56,6 +61,36 @@ describe("holder keys and ids", () => {
     expect(holderKey(HASHED)).toBe(`h:${"c".repeat(32)}`);
     expect(() => holderKey("alice")).toThrow(RangeError);
     expect(decisionId(20792, HASHED)).toBe(`decision:20792:h:${"c".repeat(32)}`);
+    expect(isHashedHolder(HASHED)).toBe(true);
+    expect(isHashedHolder("0.0.10223690")).toBe(false);
+  });
+});
+
+describe("ledgerHolder: the one holder hash", () => {
+  const SALT = "test-salt-0123456789";
+
+  it("is h: + the first 32 hex of HMAC-SHA256(salt, account ID), as node:crypto computes it", async () => {
+    for (const id of ["0.0.10223690", "0.0.10928850", "0.0.1"]) {
+      const expected = `h:${createHmac("sha256", SALT).update(id).digest("hex").slice(0, 32)}`;
+      const got = await ledgerHolder(id, SALT, true);
+      expect(got).toBe(expected);
+      expect(got).toMatch(/^h:[0-9a-f]{32}$/);
+      expect(holderKey(got)).toBe(got);
+    }
+  });
+
+  it("publishes the account ID when the holder did not opt in, salt or not", async () => {
+    expect(await ledgerHolder("0.0.10223690", SALT, false)).toBe("0.0.10223690");
+    expect(await ledgerHolder("0.0.10223690", undefined, false)).toBe("0.0.10223690");
+  });
+
+  it("refuses to fall back to the account ID without a usable salt", async () => {
+    await expect(ledgerHolder("0.0.10223690", undefined, true)).rejects.toThrow(LedgerHolderSaltError);
+    await expect(ledgerHolder("0.0.10223690", "short", true)).rejects.toThrow(LedgerHolderSaltError);
+    await expect(ledgerHolder("0.0.10223690", "short", false)).rejects.toThrow(/16/);
+    expect(() => checkLedgerSalt("x".repeat(15))).toThrow(LedgerHolderSaltError);
+    expect(() => checkLedgerSalt(SALT)).not.toThrow();
+    await expect(ledgerHolder("alice", SALT, true)).rejects.toThrow(RangeError);
   });
 });
 
@@ -111,10 +146,36 @@ describe("decision and decision_set", () => {
 
 describe("move, trigger and allowance messages", () => {
   it("builds move_executed with the reconciler's id pattern, also for a hashed holder", () => {
-    const dec = decisionId(20792, HASHED);
+    const dec = "q0vPZ3bJb8m4b0XHk2r1Vw"; // an opaque proposal ID
     const m = moveExecutedLedgerMessage({ holder: HASHED, from: 3, to: 21, tx: TX, dec }, 20792, AT);
     expect(m.id).toBe(`move_executed:${dec}`);
     roundTrip(m);
+  });
+
+  it("omits the transaction ID for a hashed holder: it starts with their account", () => {
+    const dec = "q0vPZ3bJb8m4b0XHk2r1Vw";
+    const hashed = moveExecutedLedgerMessage({ holder: HASHED, from: 3, to: 21, tx: TX, dec }, 20792, AT);
+    expect("tx" in hashed).toBe(false);
+    expect(encodeLedgerMessage(hashed)).not.toContain("0.0.10223690");
+    const plain = moveExecutedLedgerMessage(
+      { holder: "0.0.10223690", from: 3, to: 21, tx: TX, dec },
+      20792,
+      AT,
+    );
+    expect(plain.tx).toBe(TX);
+    roundTrip(plain);
+    expect(() =>
+      moveExecutedLedgerMessage({ holder: HASHED, from: 3, to: 21, tx: "nope", dec }, 20792, AT),
+    ).toThrow(RangeError);
+  });
+
+  it("decodes an earlier move_executed (with tx) exactly as before", () => {
+    const line =
+      `{"p":"restaker","v":1,"id":"move_executed:p-20","pd":20792,"ts":"2026-12-05T00:01:00.000Z",` +
+      `"t":"move_executed","c":"0.0.10223690","from":3,"to":21,"tx":"${TX}","dec":"p-20"}`;
+    const m = decodeLedgerMessage(line);
+    expect(m).toMatchObject({ t: "move_executed", tx: TX, dec: "p-20" });
+    expect(encodeLedgerMessage(m)).toBe(line);
   });
 
   it("builds payout_trigger and allowance keyed by their transaction", () => {

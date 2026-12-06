@@ -146,10 +146,79 @@ export function holderKey(holder: string): string {
   return holder.startsWith("h:") ? holder.slice(0, 34) : holder;
 }
 
+/** True when a ledger holder is a salted hash rather than an account ID. */
+export function isHashedHolder(holder: string): boolean {
+  return holderKey(holder).startsWith("h:");
+}
+
+const ACCOUNT_ID = /^\d+\.\d+\.\d+$/;
+
+/** The shortest ledger holder salt accepted. */
+export const MIN_LEDGER_SALT_LENGTH = 16;
+
+/**
+ * The ledger cannot publish a holder as they asked: they opted into a salted hash and no usable salt
+ * is configured. Thrown instead of falling back to the account ID.
+ */
+export class LedgerHolderSaltError extends Error {
+  override name = "LedgerHolderSaltError";
+}
+
+/** Throws LedgerHolderSaltError unless `salt` is long enough to key the holder hash. */
+export function checkLedgerSalt(salt: string): void {
+  if (salt.length < MIN_LEDGER_SALT_LENGTH) {
+    throw new LedgerHolderSaltError(
+      `the ledger holder salt must be at least ${MIN_LEDGER_SALT_LENGTH} characters`,
+    );
+  }
+}
+
+interface HmacSubtle {
+  importKey(
+    format: "raw",
+    key: Uint8Array,
+    algorithm: { name: "HMAC"; hash: "SHA-256" },
+    extractable: false,
+    usages: ["sign"],
+  ): Promise<unknown>;
+  sign(algorithm: "HMAC", key: unknown, data: Uint8Array): Promise<ArrayBuffer>;
+}
+
+/**
+ * How a holder appears in the public ledger (clients.opt_hash_in_ledger): the account ID, or when
+ * they opted in `h:` + the first 32 lowercase hex digits of HMAC-SHA256(key = salt, message = account
+ * ID), both UTF-8. The one implementation of the holder hash; the schema accepts 16 to 64 hex digits.
+ * Throws LedgerHolderSaltError when the holder opted in and there is no salt (never falls back to the
+ * account ID), or when a salt is given but too short. Async: HMAC comes from the Web Crypto API.
+ */
+export async function ledgerHolder(
+  accountId: string,
+  salt: string | undefined,
+  optHash: boolean,
+): Promise<string> {
+  if (!ACCOUNT_ID.test(accountId)) throw new RangeError(`account ID must be in 0.0.x form: ${accountId}`);
+  if (salt !== undefined) checkLedgerSalt(salt);
+  if (!optHash) return accountId;
+  if (salt === undefined) {
+    throw new LedgerHolderSaltError(`${accountId} opted into a salted hash but no ledger salt is configured`);
+  }
+  // Typed loosely on purpose: crypto.subtle is undefined in a browser page served over plain HTTP.
+  const subtle = (globalThis as { crypto?: { subtle?: HmacSubtle } }).crypto?.subtle;
+  if (!subtle) {
+    throw new Error("Web Crypto is not available here (browsers expose it only on HTTPS or localhost)");
+  }
+  const utf8 = new TextEncoder();
+  const key = await subtle.importKey("raw", utf8.encode(salt), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+  ]);
+  const mac = new Uint8Array(await subtle.sign("HMAC", key, utf8.encode(accountId)));
+  return `h:${Array.from(mac.subarray(0, 16), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
 /**
  * Decision id `decision:<pd>:<holderKey>`. Proposals are unique per (period, account), so this is
- * unique per day. Use it as the proposal ID (proposals.id), so the reconciler's `move_executed.dec`
- * and its id `move_executed:<decision id>` point at the published decision.
+ * unique per day. Do not use it as the proposal ID (proposals.id): the proposal ID goes into the
+ * holder's on-chain memo `restaker:move:<id>`, so it must be opaque and never derived from the holder.
  */
 export function decisionId(pd: number, holder: string): string {
   return checkedId(`decision:${pd}:${holderKey(holder)}`);
@@ -217,7 +286,9 @@ export async function decisionLedgerMessages(
 
 /**
  * `move_executed` (id `move_executed:<dec>`), the same message the reconciler emits as
- * `ReconcileOutcome.event`; `pd` is the period of the confirming consensus timestamp.
+ * `ReconcileOutcome.event`; `pd` is the period of the confirming consensus timestamp. `tx` is
+ * published only when the holder is published by account ID: a transaction ID starts with the payer's
+ * account, so it would re-identify a holder published as a salted hash.
  */
 export function moveExecutedLedgerMessage(
   move: { holder: string; from: number; to: number; tx: string; dec: string },
@@ -232,7 +303,7 @@ export function moveExecutedLedgerMessage(
     c: move.holder,
     from: move.from,
     to: move.to,
-    tx: move.tx,
+    ...(isHashedHolder(move.holder) ? {} : { tx: move.tx }),
     dec: move.dec,
   };
 }
