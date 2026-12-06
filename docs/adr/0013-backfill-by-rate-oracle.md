@@ -1,7 +1,6 @@
 # ADR-0013: Back-fill past node rates by rate oracle; the public mirror has no history
 
-- **Status:** Accepted for the method. **The 365-day run is held** until the owner says go (no sustained
-  public-mirror load without a go).
+- **Status:** Accepted. The owner said go for the 365-day run on 2026-12-06 (ADR-0014).
 - **Date:** 2026-12-05
 
 ## Context

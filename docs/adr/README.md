@@ -13,8 +13,9 @@ up while building. A record is changed only by a later record that supersedes it
 | [0006](0006-kms-keys.md)                      | Keys in AWS KMS, Ed25519 default, ECDSA recipe as alternative       | Accepted, gated by V11               |
 | [0007](0007-package-layout.md)                | Separate packages because the SDK versions conflict                 | Accepted, gated by V12               |
 | [0008](0008-compliance-posture.md)            | Holder decides, public rule, fees wait for counsel                  | Accepted, fees gated by counsel      |
-| [0009](0009-product-name.md)                  | Restaker is a working name until the name checks are done           | Open                                 |
+| [0009](0009-product-name.md)                  | Restaker is a working name until the name checks are done           | Open; kept for now (ADR-0014)        |
 | [0010](0010-integer-tinybar-lossless-json.md) | Integer tinybar everywhere; lossless JSON for mirror data           | Accepted                             |
 | [0011](0011-snapshot-timing-and-t.md)         | Snapshot timing; only the published R until V10 settles T           | Accepted, T provisional (V10)        |
 | [0012](0012-min-gain-excludes-0.0.8.md)       | Min-gain rule excludes 0.0.8 and 0.0.34 that Section 7.5 counts     | **Proposed, owner to decide**        |
-| [0013](0013-backfill-by-rate-oracle.md)       | Back-fill past node rates by rate oracle; the mirror has no history | Accepted; 365-day run held for a go  |
+| [0013](0013-backfill-by-rate-oracle.md)       | Back-fill past node rates by rate oracle; the mirror has no history | Accepted; go given 2026-12-06        |
+| [0014](0014-owner-decisions-2026-12-06.md)    | Owner decisions: hashing, V16 tool, crawl, back-fill, name          | Accepted                             |

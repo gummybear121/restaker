@@ -1,6 +1,7 @@
 # ADR-0009: "Restaker" is a working name until the name checks are done
 
-- **Status:** Open (build plan Section 3.9). Decision due in Phase 1 (task A3).
+- **Status:** Open (build plan Section 3.9). On 2026-12-06 the owner kept "Restaker" as the working name
+  (ADR-0014); the checks below still run before any asset is bought.
 - **Date:** 2026-12-05
 
 ## Context
