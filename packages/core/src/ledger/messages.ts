@@ -129,6 +129,12 @@ export const LedgerMessageSchema = z.discriminatedUnion("t", [
     ref: z.string(),
     reason: z.string().max(200),
     refundTx: txId,
+    /**
+     * Added after v1 shipped, optional so earlier messages decode unchanged: tinybar refunded to the
+     * holder by `refundTx`, positive. It reduces revenue in the correction's period (see ledger/pnl.ts).
+     * Absent means the correction moves no money that the P&L counts.
+     */
+    amt: amount.optional(),
   }),
 ]);
 

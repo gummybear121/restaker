@@ -4,7 +4,15 @@ import { type AllocatorParams, WF_V1_PARAMS } from "../move-economics.ts";
 import { balanceRatio } from "../network-rate.ts";
 import type { Snapshot } from "../snapshot.ts";
 import { TINYBARS_PER_HBAR, type Tinybar } from "../units.ts";
+import type { Proposal } from "../allocator.ts";
+import type { FeeAssessment } from "../fee.ts";
+import type { PayoutReason } from "../payout-keeper.ts";
+import { periodDate } from "../units.ts";
+import { decisionSetRoot } from "./merkle.ts";
 import type { LedgerMessage } from "./messages.ts";
+
+export * from "./merkle.ts";
+export * from "./pnl.ts";
 
 /**
  * The daily `snapshot` ledger message (Section 4.3): anchors the archive digest on HCS with the
@@ -108,5 +116,251 @@ export function costLedgerMessage(
     cur: currency,
     ...(ref.tx ? { tx: ref.tx } : {}),
     ...(ref.inv ? { inv: ref.inv } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The other Section 4.3 messages. Every id is deterministic, so a re-run is a duplicate in the outbox.
+// ---------------------------------------------------------------------------------------------------
+
+const MAX_ID = 64;
+const TX_ID = /^\d+\.\d+\.\d+-\d+-\d+$/;
+const HOLDER = /^(\d+\.\d+\.\d+|h:[0-9a-f]{16,64})$/;
+
+function checkedId(id: string): string {
+  if (id.length > MAX_ID)
+    throw new RangeError(`message id is ${id.length} characters; the limit is ${MAX_ID}`);
+  return id;
+}
+
+function checkTx(tx: string): void {
+  if (!TX_ID.test(tx)) throw new RangeError(`not a transaction ID (shard.realm.num-seconds-nanos): ${tx}`);
+}
+
+/**
+ * The part of a message id that names the holder: the account ID, or for a salted hash its first 32
+ * hex digits (`h:<32 hex>`), so ids stay under 64 characters and never reveal a hashed holder.
+ */
+export function holderKey(holder: string): string {
+  if (!HOLDER.test(holder)) throw new RangeError(`not an account ID or salted holder hash: ${holder}`);
+  return holder.startsWith("h:") ? holder.slice(0, 34) : holder;
+}
+
+/**
+ * Decision id `decision:<pd>:<holderKey>`. Proposals are unique per (period, account), so this is
+ * unique per day. Use it as the proposal ID (proposals.id), so the reconciler's `move_executed.dec`
+ * and its id `move_executed:<decision id>` point at the published decision.
+ */
+export function decisionId(pd: number, holder: string): string {
+  return checkedId(`decision:${pd}:${holderKey(holder)}`);
+}
+
+/** A `decision` message for one allocator proposal. `holder` is the ledger name (account or salted hash). */
+export function decisionLedgerMessage(
+  proposal: Proposal,
+  at: Date,
+  holder: string = proposal.accountId,
+): Msg<"decision"> {
+  return {
+    ...head(decisionId(proposal.period, holder), proposal.period, at),
+    t: "decision",
+    c: holder,
+    from: proposal.fromNode,
+    to: proposal.toNode,
+    b: proposal.stake.toString(),
+    rFrom: proposal.rateOld.toString(),
+    rTo: proposal.rateNew.toString(),
+    gainDay: proposal.projectedDailyGain.toString(),
+    forfeit: proposal.forfeit.toString(),
+    snap: proposal.snapshotHash,
+    algo: proposal.algoVersion,
+  };
+}
+
+/** Above this many decisions in a day, one `decision_set` replaces the individual messages. */
+export const DECISION_SET_THRESHOLD = 50;
+
+/**
+ * The `decision_set` message (id `decision_set:<pd>`): the Merkle root over the day's decisions (see
+ * ledger/merkle.ts for the leaf and tree definition), their count and the allocator version. All
+ * decisions must be of period `pd` and of one algorithm version.
+ */
+export async function decisionSetLedgerMessage(
+  decisions: readonly Msg<"decision">[],
+  pd: number,
+  at: Date,
+): Promise<Msg<"decision_set">> {
+  const first = decisions[0];
+  if (!first) throw new RangeError("a decision set needs at least one decision");
+  for (const d of decisions) {
+    if (d.pd !== pd) throw new RangeError(`decision ${d.id} is of period ${d.pd}, not ${pd}`);
+    if (d.algo !== first.algo)
+      throw new RangeError(`decisions mix algorithm versions ${first.algo} and ${d.algo}`);
+  }
+  const { root, count } = await decisionSetRoot(decisions);
+  return { ...head(`decision_set:${pd}`, pd, at), t: "decision_set", root, count, algo: first.algo };
+}
+
+/**
+ * What to publish for a day's decisions: each `decision` message when there are at most `threshold`,
+ * otherwise one `decision_set` (the decisions are then served off-chain with `decisionProof`).
+ */
+export async function decisionLedgerMessages(
+  decisions: readonly Msg<"decision">[],
+  pd: number,
+  at: Date,
+  threshold: number = DECISION_SET_THRESHOLD,
+): Promise<Msg<"decision">[] | [Msg<"decision_set">]> {
+  if (decisions.length <= threshold) return [...decisions];
+  return [await decisionSetLedgerMessage(decisions, pd, at)];
+}
+
+/**
+ * `move_executed` (id `move_executed:<dec>`), the same message the reconciler emits as
+ * `ReconcileOutcome.event`; `pd` is the period of the confirming consensus timestamp.
+ */
+export function moveExecutedLedgerMessage(
+  move: { holder: string; from: number; to: number; tx: string; dec: string },
+  pd: number,
+  at: Date,
+): Msg<"move_executed"> {
+  checkTx(move.tx);
+  holderKey(move.holder);
+  return {
+    ...head(checkedId(`move_executed:${move.dec}`), pd, at),
+    t: "move_executed",
+    c: move.holder,
+    from: move.from,
+    to: move.to,
+    tx: move.tx,
+    dec: move.dec,
+  };
+}
+
+/** `payout_trigger` (id `payout_trigger:<tx>`): one per trigger transaction. */
+export function payoutTriggerLedgerMessage(
+  holder: string,
+  tx: string,
+  reason: PayoutReason,
+  pd: number,
+  at: Date,
+): Msg<"payout_trigger"> {
+  checkTx(tx);
+  holderKey(holder);
+  return { ...head(`payout_trigger:${tx}`, pd, at), t: "payout_trigger", c: holder, tx, reason };
+}
+
+/**
+ * `allowance` (id `allowance:<tx>`): a change to the holder's HBAR allowance to the agent, keyed by
+ * the approve or delete-allowance transaction the reconciler saw. `cap` is the allowance after the
+ * change, tinybar (0 when revoked). The cap is a limit, not money moved: it is never P&L.
+ */
+export function allowanceLedgerMessage(
+  holder: string,
+  cap: Tinybar,
+  state: Msg<"allowance">["state"],
+  tx: string,
+  pd: number,
+  at: Date,
+): Msg<"allowance"> {
+  checkTx(tx);
+  holderKey(holder);
+  if (cap < 0n) throw new RangeError(`allowance cap must not be negative: ${cap}`);
+  if (state === "revoked" && cap !== 0n) throw new RangeError(`a revoked allowance has cap 0, not ${cap}`);
+  return { ...head(`allowance:${tx}`, pd, at), t: "allowance", c: holder, cap: cap.toString(), state };
+}
+
+/** A fee rate in basis points as a decimal string: 1,500 → "0.15". */
+export function feeRateString(feeBps: bigint): string {
+  if (feeBps < 0n) throw new RangeError(`fee rate must not be negative: ${feeBps}`);
+  const frac = (feeBps % 10_000n).toString().padStart(4, "0").replace(/0+$/, "");
+  return frac ? `${feeBps / 10_000n}.${frac}` : `${feeBps / 10_000n}`;
+}
+
+/**
+ * Assessment id `fee_assessed:<holderKey>:<YYYY-MM>`, the UTC month of the assessment's period `pd`:
+ * one assessment per holder per month (Phase 2 task F, idempotency per (holder, month)). Use it as
+ * fee_assessments.id; `fee_collected.asm` cites it.
+ */
+export function feeAssessmentId(holder: string, pd: number): string {
+  return checkedId(`fee_assessed:${holderKey(holder)}:${periodDate(pd).slice(0, 7)}`);
+}
+
+/**
+ * `fee_assessed`: the monthly assessment as computed by `assessFee`, with the archived snapshot
+ * hashes it rests on (at most 10). Not revenue: only `fee_collected` is.
+ */
+export function feeAssessedLedgerMessage(
+  holder: string,
+  assessment: FeeAssessment,
+  basis: readonly string[],
+  pd: number,
+  at: Date,
+  feeBps: bigint = DEFAULT_FEE_TERMS.feeBps,
+): Msg<"fee_assessed"> {
+  if (assessment.fee < 0n) throw new RangeError(`fee must not be negative: ${assessment.fee}`);
+  if (basis.length > 10) throw new RangeError(`at most 10 basis hashes fit; got ${basis.length}`);
+  return {
+    ...head(feeAssessmentId(holder, pd), pd, at),
+    t: "fee_assessed",
+    c: holder,
+    pdFrom: assessment.periodFrom,
+    pdTo: assessment.periodTo,
+    extra: assessment.extra.toString(),
+    forfeitNet: assessment.forfeitNet.toString(),
+    rate: feeRateString(feeBps),
+    fee: assessment.fee.toString(),
+    basis: [...basis],
+  };
+}
+
+/**
+ * `fee_collected` (id `fee_collected:<tx>`): one per successful allowance pull (`is_approval`
+ * transfer). `asm` is the assessment's message id. This is the only revenue in the P&L.
+ */
+export function feeCollectedLedgerMessage(
+  holder: string,
+  fee: Tinybar,
+  tx: string,
+  asm: string,
+  pd: number,
+  at: Date,
+): Msg<"fee_collected"> {
+  checkTx(tx);
+  holderKey(holder);
+  if (fee <= 0n) throw new RangeError(`a collected fee must be positive: ${fee}`);
+  return {
+    ...head(`fee_collected:${tx}`, pd, at),
+    t: "fee_collected",
+    c: holder,
+    fee: fee.toString(),
+    tx,
+    asm,
+  };
+}
+
+/**
+ * `correction` (id `correction:<refundTx>`, Section 5 L3): refers to the message it corrects and the
+ * refund transfer. `refund` is the tinybar returned to the holder; it reduces revenue in `pd`.
+ */
+export function correctionLedgerMessage(
+  ref: string,
+  reason: string,
+  refundTx: string,
+  pd: number,
+  at: Date,
+  refund?: Tinybar,
+): Msg<"correction"> {
+  checkTx(refundTx);
+  if (ref.length === 0 || ref.length > MAX_ID) throw new RangeError(`not a message id: ${ref}`);
+  if (reason.length > 200) throw new RangeError(`reason is ${reason.length} characters; the limit is 200`);
+  if (refund !== undefined && refund <= 0n) throw new RangeError(`a refund must be positive: ${refund}`);
+  return {
+    ...head(`correction:${refundTx}`, pd, at),
+    t: "correction",
+    ref,
+    reason,
+    refundTx,
+    ...(refund !== undefined ? { amt: refund.toString() } : {}),
   };
 }
