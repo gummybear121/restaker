@@ -59,7 +59,24 @@ async function init(projectId: string, network: StakeNetwork): Promise<Wallet> {
     icons: [`${window.location.origin}/icon.svg`],
   };
   const adapter = new HederaAdapter({ projectId, networks: [chain], namespace: hederaNamespace });
-  const provider = await HederaProvider.init({ projectId, metadata });
+  // The Hedera namespace this site asks wallets for. Given at init too, so a session restored from
+  // storage after a reload gets its signing provider (HederaProvider builds it from these namespaces);
+  // without it, requests fail with "nativeProvider not initialized".
+  const namespaces = {
+    [hederaNamespace]: {
+      methods: Object.values(HederaJsonRpcMethod),
+      chains: [chain.caipNetworkId],
+      events: Object.values(HederaSessionEvent),
+    },
+  };
+  // HederaProvider.init reads optionalNamespaces at run time; UniversalProviderOpts does not declare it.
+  const providerOpts: Parameters<typeof HederaProvider.init>[0] & { optionalNamespaces: typeof namespaces } =
+    {
+      projectId,
+      metadata,
+      optionalNamespaces: namespaces,
+    };
+  const provider = await HederaProvider.init(providerOpts);
   // The library's types disagree with AppKit's under exactOptionalPropertyTypes (the README suppresses
   // the same error); the runtime objects are what AppKit expects.
   type AppKitOptions = Parameters<typeof createAppKit>[0];
@@ -143,18 +160,7 @@ async function init(projectId: string, network: StakeNetwork): Promise<Wallet> {
       );
     });
     try {
-      await Promise.race([
-        provider.connect({
-          optionalNamespaces: {
-            [hederaNamespace]: {
-              methods: Object.values(HederaJsonRpcMethod),
-              chains: [chain.caipNetworkId],
-              events: Object.values(HederaSessionEvent),
-            },
-          },
-        }),
-        timeout,
-      ]);
+      await Promise.race([provider.connect({ optionalNamespaces: namespaces }), timeout]);
     } finally {
       for (const t of timers) clearTimeout(t);
       provider.removeListener("display_uri", onUri);
