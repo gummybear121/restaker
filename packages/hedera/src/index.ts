@@ -17,3 +17,5 @@ export * from "./ledger-topic.ts";
 export * from "./kms/bootstrap.ts";
 export * from "./network-config.ts";
 export * from "./message-signature.ts";
+export * from "./payout-trigger.ts";
+export * from "./kms/rotation.ts";
