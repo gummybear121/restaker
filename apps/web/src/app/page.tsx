@@ -5,12 +5,13 @@ import { crawlReading, fillLine, networkSummary } from "../lib/bento.ts";
 import { apr, count, hbar, percentBps } from "../lib/format.ts";
 import { TOPIC_ID } from "../lib/ledger.ts";
 import { CheckForm } from "./check-form.tsx";
+import { ConnectWallet } from "./connect-wallet.tsx";
 import { Fill, scalePosition } from "./fill-meter.tsx";
 import { SnapshotNote } from "./snapshot-note.tsx";
 
 export const dynamic = "force-dynamic";
 
-const HEADLINE = "Sleep while your HBAR works.";
+const HEADLINE = "Never miss a staking reward.";
 
 /** Where the move page signs: the same switch the move, onboarding and dashboard pages read. */
 const MOVE_NETWORK = process.env["NEXT_PUBLIC_RESTAKER_NETWORK"] === "mainnet" ? "Mainnet" : "Testnet";
@@ -73,8 +74,9 @@ export default async function Home() {
             <Headline />
           </h1>
           <p className="hero-copy">
-            Restaker checks the Hedera network every day. When your node caps out, the agent prepares your
-            next move. You simply sign and stay optimal.
+            Restaker watches your stake every day. When your node goes over its cap or is removed, or unpaid
+            rewards are about to expire, the agent prepares the fix. You sign in your own wallet and keep
+            earning the full rate.
           </p>
           <section className="check-panel hero-check" aria-label="Check an account">
             <CheckForm />
@@ -128,10 +130,10 @@ export default async function Home() {
               </p>
             )}
             <div className="hero-actions">
-              <a href="/dashboard" className="btn btn-dark">
+              <ConnectWallet className="btn btn-dark">
                 Connect Wallet
                 <ArrowGlyph />
-              </a>
+              </ConnectWallet>
               {/* Not a switch: what each part of Restaker reads or signs on. */}
               <p className="segmented">
                 <span className="on">

@@ -1,6 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
+import { ConnectWallet } from "./connect-wallet.tsx";
 
 const LINKS: { href: string; label: string }[] = [
   { href: "/#nodes", label: "Network" },
@@ -27,9 +28,7 @@ export function SiteNav() {
           </li>
         ))}
       </ul>
-      <a href="/onboarding" className="cta" aria-current={path === "/onboarding" ? "page" : undefined}>
-        Launch App
-      </a>
+      <ConnectWallet className="cta">Connect Wallet</ConnectWallet>
     </nav>
   );
 }

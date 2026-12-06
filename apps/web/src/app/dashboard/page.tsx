@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { DashboardWithWallet } from "./dashboard-wallet.tsx";
 
 export const metadata = { title: "Dashboard · Restaker" };
@@ -11,7 +12,9 @@ export default function DashboardPage() {
         assessed and collected, and the allowance on record. Nothing is stored in this browser: the session
         lives in this tab and ends when you close it.
       </p>
-      <DashboardWithWallet />
+      <Suspense>
+        <DashboardWithWallet />
+      </Suspense>
     </main>
   );
 }

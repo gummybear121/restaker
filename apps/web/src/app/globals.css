@@ -410,7 +410,8 @@ button:disabled {
   background: var(--black);
   color: var(--ink);
 }
-.btn-dark:hover {
+.btn-dark:hover,
+button.btn-dark:hover:not(:disabled) {
   background: #000;
 }
 .arrow {

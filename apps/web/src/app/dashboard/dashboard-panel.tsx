@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { displayApr, displayWholeHbar, formatHbar, periodDate } from "@restaker/core";
 import type { Challenge, Dashboard, Session, SignMessage } from "../../lib/dashboard.ts";
 import {
@@ -35,7 +36,10 @@ interface Props {
  * React state only: never in localStorage, sessionStorage or a cookie, so it is gone with the tab.
  */
 export function DashboardPanel({ signMessage }: Props) {
-  const [account, setAccount] = useState("");
+  // /dashboard?account=0.0.x comes from Connect Wallet: ask for the sign-in text and sign it right away.
+  const fromWallet = useSearchParams().get("account") ?? "";
+  const [account, setAccount] = useState(fromWallet);
+  const autoSignIn = useRef(Boolean(signMessage) && ACCOUNT_ID.test(fromWallet));
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
@@ -104,6 +108,17 @@ export function DashboardPanel({ signMessage }: Props) {
     setSession(null);
     setDashboard(null);
   }
+
+  useEffect(() => {
+    if (autoSignIn.current) void getChallenge();
+    // Once, on arrival from Connect Wallet.
+  }, []);
+  useEffect(() => {
+    if (!challenge || !autoSignIn.current) return;
+    autoSignIn.current = false;
+    void sign();
+    // sign() reads the challenge just set.
+  }, [challenge]);
 
   if (session) {
     return (

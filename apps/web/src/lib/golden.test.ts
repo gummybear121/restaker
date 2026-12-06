@@ -26,6 +26,13 @@ import Check from "../app/check/page.tsx";
 import { MoveStep } from "../app/onboarding/move-step.tsx";
 import Onboarding from "../app/onboarding/page.tsx";
 import Home from "../app/page.tsx";
+
+// The pages render here without Next's app router; Connect Wallet only needs a router to navigate on click.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: () => undefined }),
+  usePathname: () => "/",
+  useSearchParams: () => new URLSearchParams(),
+}));
 import {
   apiGet,
   type CheckResponse,
